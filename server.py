@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from mesh_core import GeometryError, export_glb, export_obj
 from visual_hull import build_visual_hull
+from shape_format import ShapeError, verify_wearing
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 512 * 1024
 class Handler(SimpleHTTPRequestHandler):
@@ -15,6 +16,9 @@ class Handler(SimpleHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         if route.path == "/api/visual-hull":
             self.handle_visual_hull(length)
+            return
+        if route.path == "/api/wearing-report":
+            self.handle_wearing_report(length)
             return
         if route.path != "/api/mesh":
             self.send_error(404)
@@ -44,6 +48,27 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
         except (GeometryError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
+            payload = json.dumps({"error": str(e)}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    def handle_wearing_report(self, length):
+        if length <= 0 or length > MAX_BODY:
+            self.send_error(413, "Invalid wearing report request size")
+            return
+        try:
+            data = json.loads(self.rfile.read(length))
+            report = verify_wearing(data)
+            payload = json.dumps(report).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except (ShapeError, GeometryError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
             payload = json.dumps({"error": str(e)}).encode()
             self.send_response(400)
             self.send_header("Content-Type", "application/json; charset=utf-8")
