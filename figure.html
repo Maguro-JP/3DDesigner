@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3DDesigner | 1枚の画像からフィギュア</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f6;color:#192b3a;font:15px/1.5 system-ui}header{background:#132c45;color:white;padding:18px 24px}main{max-width:1100px;margin:auto;padding:20px}.card{background:#fff;border-radius:12px;padding:18px;margin-bottom:16px}.views{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}.view{border:1px solid #d4dde4;border-radius:8px;padding:10px}.view canvas{width:100%;height:auto;background:#f8fafc;border:1px solid #ddd}label{display:block;margin:8px 0}input,button{font:inherit}input[type=file]{width:100%}button{background:#17699a;color:white;border:0;border-radius:7px;padding:10px 14px;margin:8px 4px 8px 0;cursor:pointer}button:disabled{opacity:.5}small{color:#536271}#status{white-space:pre-wrap;min-height:2em}.warning{border-left:4px solid #e3a51a;padding-left:12px}@media(max-width:760px){.views{grid-template-columns:1fr}}
+</style>
+<header><strong>3DDesigner — 1枚の画像からフィギュア</strong></header>
+<main>
+<section class="card"><h1>正面シルエットを楕円断面でロフトしてフィギュア化</h1><p>正面から撮った1枚の画像を読み込み、画面端の背景色を除去してシルエットを抽出します。各行の幅から楕円断面を積み重ねて閉じたメッシュを作ります。<b>奥行きと背面は実測ではなく、幅×奥行き比の楕円という仮定による推定です。</b>見えていない背面の形は復元できません。生成後に、生成メッシュの正面投影と入力シルエットのIoU（一致率）を表示します。</p>
+<div class="views">
+<div class="view"><b>入力画像（正面）</b><input id="image" type="file" accept="image/*"><canvas id="pmask" width="128" height="256"></canvas><small>抽出シルエット（黒が背景、白が対象）</small></div>
+<div class="view"><b>生成メッシュの正面投影</b><canvas id="pproj" width="128" height="256"></canvas><small>生成後にGLBの頂点を正面から描きます</small></div>
+</div>
+<label>背景色の許容差 <span id="tv">45</span><input id="threshold" type="range" min="10" max="120" value="45"></label>
+<label>奥行き比（厚み = 幅 × この値） <span id="dv">0.80</span><input id="depth" type="range" min="0.3" max="1.5" step="0.05" value="0.8"></label>
+<button id="glb" disabled>フィギュアGLBを生成</button><button id="obj" disabled>フィギュアOBJを生成</button><div id="status" role="status" aria-live="polite">正面の画像を選択してください。</div>
+<p class="warning"><b>制約:</b> 奥行きと背面は楕円断面の仮定による推定で、実物の背面・奥行きとは限りません。腕や脚が体に重なって写っている場合、その分離はできません。IoUは正面投影だけの一致率で、背面の正しさは測れません。</p>
+</section>
+<section class="card"><h2>入力と計測の条件</h2><ul><li>画像は正投影に近い正面像にそろえる。入力枠内での自動切り抜きは行わない</li><li>IoUは出力メッシュを正面へ投影し、入力シルエットと比較して計算</li><li>断面は各行の幅×奥行き比の楕円。行間は平滑化してつなぐ</li></ul></section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), W=128,H=256;
+let mask=null;
+function maskImage(image,threshold){
+ const c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d',{willReadFrequently:true});
+ g.fillStyle='#fff';g.fillRect(0,0,W,H);const scale=Math.min(W/image.width,H/image.height),dw=image.width*scale,dh=image.height*scale;g.drawImage(image,(W-dw)/2,(H-dh)/2,dw,dh);
+ const d=g.getImageData(0,0,W,H).data, edge=[];for(let x=0;x<W;x++)edge.push((x),(H-1)*W+x);for(let y=1;y<H-1;y++)edge.push(y*W,y*W+W-1);
+ const channels=[0,0,0];for(const p of edge)for(let k=0;k<3;k++)channels[k]+=d[p*4+k];const bg=channels.map(v=>v/edge.length);
+ const outside=new Uint8Array(W*H),queue=new Int32Array(W*H);let head=0,tail=0;
+ function add(p){if(outside[p])return;const i=p*4,dist=Math.hypot(d[i]-bg[0],d[i+1]-bg[1],d[i+2]-bg[2]);if(dist>threshold)return;outside[p]=1;queue[tail++]=p}
+ for(let x=0;x<W;x++){add(x);add((H-1)*W+x)}for(let y=1;y<H-1;y++){add(y*W);add(y*W+W-1)}
+ while(head<tail){const p=queue[head++],x=p%W,y=(p/W)|0;if(x)add(p-1);if(x<W-1)add(p+1);if(y)add(p-W);if(y<H-1)add(p+W)}
+ const rows=[];for(let y=0;y<H;y++){let row='';for(let x=0;x<W;x++)row+=outside[y*W+x]?'0':'1';rows.push(row)}return rows;
+}
+function drawMask(rows){const c=$('pmask'),g=c.getContext('2d'),im=g.createImageData(W,H);for(let y=0;y<H;y++)for(let x=0;x<W;x++){const v=rows[y][x]==='1'?26:246,i=(y*W+x)*4;im.data[i]=v;im.data[i+1]=v;im.data[i+2]=v;im.data[i+3]=255}g.putImageData(im,0,0)}
+async function readInput(){const file=$('image').files[0];if(!file){mask=null;return}const url=URL.createObjectURL(file);try{const img=new Image();await new Promise((ok,no)=>{img.onload=ok;img.onerror=no;img.src=url});mask=maskImage(img,+$('threshold').value);drawMask(mask);const filled=mask.join('').split('').filter(ch=>ch==='1').length;$('glb').disabled=filled===0;$('obj').disabled=filled===0;$('status').textContent=filled?'シルエットを抽出しました。奥行き比を決めて生成してください。':'シルエットが空です。背景色の許容差を調整してください。'}finally{URL.revokeObjectURL(url)}}
+$('image').addEventListener('change',()=>readInput().catch(e=>{$('status').textContent='画像を読めません: '+e.message}));
+$('threshold').addEventListener('input',()=>{$('tv').textContent=$('threshold').value;if($('image').files[0])readInput()});
+$('depth').addEventListener('input',()=>{$('dv').textContent=(+$('depth').value).toFixed(2)});
+function drawProjection(glbBytes){const view=new DataView(glbBytes),jsonLen=view.getUint32(12,true),doc=JSON.parse(new TextDecoder().decode(new Uint8Array(glbBytes,20,jsonLen)));const binStart=12+8+jsonLen+8,accessor=doc.accessors[0],view0=doc.bufferViews[0];const count=accessor.count,pos=new Float32Array(glbBytes,binStart+(view0.byteOffset||0),count*3);const c=$('pproj'),g=c.getContext('2d');g.fillStyle='#f8fafc';g.fillRect(0,0,W,H);g.fillStyle='#17699a';const minY=accessor.min[1],maxY=accessor.max[1],spanY=Math.max(1e-9,maxY-minY);for(let i=0;i<count;i++){const x=(pos[i*3]+0.5)*W,y=H-((pos[i*3+1]-minY)/spanY)*H;g.fillRect(x,y,1.6,1.6)}}
+async function generate(fmt){const buttons=[$('glb'),$('obj')];buttons.forEach(b=>b.disabled=true);$('status').textContent='フィギュアを生成しています…';try{const r=await fetch('/api/figure?format='+fmt,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mask,depth_ratio:+$('depth').value,row_step:2,segments:20})});if(!r.ok){const e=await r.json().catch(()=>({error:'mesh generation failed'}));throw Error(e.error||'mesh generation failed')}const scores=JSON.parse(r.headers.get('X-Silhouette-Scores')),blob=await r.blob();if(fmt==='glb')drawProjection(await blob.arrayBuffer());const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='figure.'+fmt;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);$('status').textContent=fmt.toUpperCase()+'を出力しました。正面投影IoU: '+(scores.front*100).toFixed(2)+'%\n奥行きと背面は楕円断面による推定です。実物の背面は復元していません。'}catch(e){$('status').textContent='生成失敗: '+e.message}finally{buttons.forEach(b=>b.disabled=!mask)}}
+$('glb').onclick=()=>generate('glb');$('obj').onclick=()=>generate('obj');
+</script></html>

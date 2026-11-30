@@ -6,6 +6,7 @@ from urllib.parse import urlsplit, parse_qs
 from mesh_core import GeometryError, export_glb, export_obj
 from visual_hull import build_visual_hull
 from shape_format import ShapeError, verify_wearing
+from figure_loft import FigureError, build_figure
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 512 * 1024
 class Handler(SimpleHTTPRequestHandler):
@@ -19,6 +20,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if route.path == "/api/wearing-report":
             self.handle_wearing_report(length)
+            return
+        if route.path == "/api/figure":
+            self.handle_figure(length, route.query)
             return
         if route.path != "/api/mesh":
             self.send_error(404)
@@ -69,6 +73,43 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
         except (ShapeError, GeometryError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
+            payload = json.dumps({"error": str(e)}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    def handle_figure(self, length, query):
+        if length <= 0 or length > MAX_BODY:
+            self.send_error(413, "Invalid figure request size")
+            return
+        try:
+            data = json.loads(self.rfile.read(length))
+            if isinstance(data, list):
+                data = {"mask": data}
+            result = build_figure(
+                data.get("mask"),
+                depth_ratio=data.get("depth_ratio", 0.8),
+                segments=data.get("segments", 24),
+                row_step=data.get("row_step", 1),
+                smooth=data.get("smooth", 1),
+            )
+            fmt = parse_qs(query).get("format", ["glb"])[0].lower()
+            if fmt == "glb":
+                payload, mime, filename = result["glb"], "model/gltf-binary", "figure.glb"
+            elif fmt == "obj":
+                payload, mime, filename = result["obj"].encode(), "model/obj", "figure.obj"
+            else:
+                raise ValueError("format must be glb or obj")
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("X-Silhouette-Scores", json.dumps({"front": result["iou"]}, separators=(",", ":")))
+            self.end_headers()
+            self.wfile.write(payload)
+        except (FigureError, GeometryError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
             payload = json.dumps({"error": str(e)}).encode()
             self.send_response(400)
             self.send_header("Content-Type", "application/json; charset=utf-8")
