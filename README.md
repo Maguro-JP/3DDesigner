@@ -74,7 +74,7 @@ python -m unittest -v test_figure_loft.py
 
 ## AtelIer の拡張として使う
 
-AtelIer の拡張としても使えます。PowerShell で次を実行すると、拡張の置き場（`C:\ProgramData\AtelIer\extensions\3DDesigner\`）へ入ります。
+AtelIer の拡張としても使えます。**この拡張は AtelIer 本体に同梱されています**（`atelier/bundled/` に核まで入った自己完結パッケージとして入り、AtelIer を起動するだけでメニューが出ます。同梱版が正で、このリポジトリの拡張と中身は同じです）。単体で入れ直す場合は、PowerShell で次を実行すると、拡張の置き場（`C:\ProgramData\AtelIer\extensions\3DDesigner\`）へ入ります。
 
 ```powershell
 .\atelier_extension\install.ps1
