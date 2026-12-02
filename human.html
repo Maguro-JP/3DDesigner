@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3DDesigner | 人体からフィギュア</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f6;color:#192b3a;font:15px/1.5 system-ui}header{background:#132c45;color:white;padding:18px 24px}main{max-width:1100px;margin:auto;padding:20px}.card{background:#fff;border-radius:12px;padding:18px;margin-bottom:16px}.views{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}.view{border:1px solid #d4dde4;border-radius:8px;padding:10px}.view canvas{width:100%;height:auto;background:#f8fafc;border:1px solid #ddd}label{display:block;margin:8px 0}input,button,select{font:inherit}button{background:#17699a;color:white;border:0;border-radius:7px;padding:10px 14px;margin:8px 4px 8px 0;cursor:pointer}button:disabled{opacity:.5}small{color:#536271}#status{white-space:pre-wrap;min-height:2em}@media(max-width:760px){.views{grid-template-columns:1fr}}
+</style>
+<header><strong>3DDesigner — 人体からフィギュア</strong></header>
+<main>
+<section class="card"><h1>人体モデル（MPFB）からフィギュアを生成</h1><p>画像から推定するのではなく、人体モデルそのものから体を生成します。正面・側面・背面のすべてがモデルの形状です。性別・年齢・筋肉・体重・身長・体型と髪型を選んで生成してください。生成にはこのマシンの Blender と MPFB を使うため、数十秒かかります。</p>
+<div class="views">
+<div class="view"><b>体のパラメータ</b>
+<label>性別（左=男性 / 右=女性） <span id="genderv">1.00</span><input id="gender" type="range" min="0" max="1" step="0.01" value="1"></label>
+<label>年齢 <span id="agev">0.52</span><input id="age" type="range" min="0" max="1" step="0.01" value="0.52"></label>
+<label>筋肉 <span id="musclev">0.52</span><input id="muscle" type="range" min="0" max="1" step="0.01" value="0.52"></label>
+<label>体重 <span id="weightv">0.42</span><input id="weight" type="range" min="0" max="1" step="0.01" value="0.42"></label>
+<label>身長 <span id="heightv">0.55</span><input id="height" type="range" min="0" max="1" step="0.01" value="0.55"></label>
+<label>体型（プロポーション） <span id="proportionsv">0.50</span><input id="proportions" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+<label>髪型 <select id="hair"><option value="long">ロング</option><option value="bob">ボブ</option><option value="short">ショート</option><option value="none">なし</option></select></label>
+<button id="gen">人体フィギュアGLBを生成</button><div id="status" role="status" aria-live="polite">パラメータを決めて生成してください。</div>
+</div>
+<div class="view"><b>生成メッシュの正面投影</b><canvas id="pproj" width="256" height="512"></canvas><small>生成後にGLBの頂点を正面から描きます</small></div>
+</div>
+<p><b>1枚の画像からの生成との違い:</b> あちらは正面シルエットから奥行きと背面を楕円断面で推定します。こちらは人体モデルからの生成なので、奥行きも背面もモデルの実形状です（画像からの復元ではありません）。衣装は付きません。体の素体フィギュアです。</p>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+for(const k of ['gender','age','muscle','weight','height','proportions']){
+  $(k).addEventListener('input',()=>{$(k+'v').textContent=(+$(k).value).toFixed(2)});
+}
+function drawProjection(glbBytes){
+  const W=256,H=512,c=$('pproj'),g=c.getContext('2d');g.fillStyle='#f8fafc';g.fillRect(0,0,W,H);
+  const view=new DataView(glbBytes),jsonLen=view.getUint32(12,true),doc=JSON.parse(new TextDecoder().decode(new Uint8Array(glbBytes,20,jsonLen)));
+  const binOff=12+8+jsonLen,binLen=view.getUint32(binOff,true),bin=new Uint8Array(glbBytes,binOff+8,binLen);
+  const prims=[];let minX=1e9,maxX=-1e9,minY=1e9,maxY=-1e9;
+  doc.meshes.forEach(m=>{m.primitives.forEach(p=>{
+    const acc=doc.accessors[p.attributes.POSITION];prims.push(acc);
+    minX=Math.min(minX,acc.min[0]);maxX=Math.max(maxX,acc.max[0]);minY=Math.min(minY,acc.min[1]);maxY=Math.max(maxY,acc.max[1]);
+  })});
+  const spanX=Math.max(1e-9,maxX-minX),spanY=Math.max(1e-9,maxY-minY),s=Math.min(W/spanX,H/spanY)*0.96;
+  g.fillStyle='#17699a';
+  prims.forEach(acc=>{const bv=doc.bufferViews[acc.bufferView];
+    const pos=new Float32Array(bin.buffer,bin.byteOffset+(bv.byteOffset||0)+(acc.byteOffset||0),acc.count*3);
+    for(let i=0;i<acc.count;i++){const x=W/2+(pos[i*3]-(minX+maxX)/2)*s,y=H/2-((pos[i*3+1]-(minY+maxY)/2)*s);g.fillRect(x,y,1.4,1.4)}
+  });
+}
+$('gen').onclick=async()=>{
+  const b=$('gen');b.disabled=true;$('status').textContent='人体フィギュアを生成しています…（数十秒かかります）';
+  try{
+    const body={};for(const k of ['gender','age','muscle','weight','height','proportions'])body[k]=+$(k).value;body.hair=$('hair').value;
+    const r=await fetch('/api/human-figure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!r.ok){const e=await r.json().catch(()=>({error:'generation failed'}));throw Error(e.error||'generation failed')}
+    const info=JSON.parse(r.headers.get('X-Figure-Info')||'{}'),blob=await r.blob();
+    drawProjection(await blob.arrayBuffer());
+    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='human-figure.glb';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+    $('status').textContent='GLBを出力しました。身長: '+(info.height_m?info.height_m.toFixed(2)+' m':'不明')+' / パーツ数: '+(info.objects?info.objects.length:0)+'\n人体モデル（MPFB）からの生成です。奥行き・背面もモデルの実形状です。';
+  }catch(e){$('status').textContent='生成失敗: '+e.message}finally{b.disabled=false}
+};
+</script></html>
