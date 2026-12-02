@@ -103,6 +103,14 @@ class ConversionTest(unittest.TestCase):
         xs = [v[0] for v in verts]
         self.assertAlmostEqual(max(xs) - min(xs), 380.0, places=3)
 
+    def test_parametric_body_small_height_is_valid(self):
+        # 小さい height では torso の角丸半径が torso 高さの半分を超え、
+        # 弧同士が重なって自己交差エラーになっていた（height <= 352）。
+        for height in (352, 300, 200):
+            doc = sf.parametric_body({"height": height})
+            summary = sf.validate_shape(doc)
+            self.assertEqual(summary["body_panels"], 4)
+
     def test_parametric_body_rejects_unknown_measurement(self):
         with self.assertRaises(sf.ShapeError):
             sf.parametric_body({"shoe_size": 42})

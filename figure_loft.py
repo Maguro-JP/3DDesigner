@@ -90,6 +90,11 @@ def parse_mask(mask):
                 start, end = span
                 if start < 0 or end < start:
                     raise FigureError("spans must satisfy 0 <= start <= end")
+                if end >= MAX_WIDTH:
+                    # Reject before the grid is built: allocating a row of
+                    # end + 1 cells first would let one span force a huge
+                    # allocation that the width check below only sees later.
+                    raise FigureError(f"mask width must be from 2 to {MAX_WIDTH} cells")
                 spans.append((start, end))
             spans_rows.append(spans)
         width = max((end + 1 for spans in spans_rows for _, end in spans), default=0)

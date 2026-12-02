@@ -12,9 +12,29 @@ MAX_BODY = 512 * 1024
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
+    def _content_length(self):
+        """Content-Length as an int, or None when the header is not a number.
+
+        int() on a bogus header used to raise outside every handler's error
+        handling and drop the connection without any response.
+        """
+        try:
+            return int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return None
+    def _send_error_json(self, message):
+        payload = json.dumps({"error": message}).encode()
+        self.send_response(400)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
     def do_POST(self):
         route = urlsplit(self.path)
-        length = int(self.headers.get("Content-Length", "0"))
+        length = self._content_length()
+        if length is None:
+            self._send_error_json("Content-Length must be an integer")
+            return
         if route.path == "/api/visual-hull":
             self.handle_visual_hull(length)
             return
@@ -27,12 +47,13 @@ class Handler(SimpleHTTPRequestHandler):
         if route.path != "/api/mesh":
             self.send_error(404)
             return
-        length = int(self.headers.get("Content-Length", "0"))
         if length <= 0 or length > MAX_BODY:
             self.send_error(413, "Invalid mesh request size")
             return
         try:
             data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError("request body must be a JSON object")
             points, depth = data.get("points"), data.get("depth")
             if not isinstance(points, list):
                 raise ValueError("points must be an array")
@@ -88,6 +109,8 @@ class Handler(SimpleHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if isinstance(data, list):
                 data = {"mask": data}
+            if not isinstance(data, dict):
+                raise ValueError("request body must be a JSON object or an array of mask rows")
             result = build_figure(
                 data.get("mask"),
                 depth_ratio=data.get("depth_ratio", 0.8),
@@ -123,6 +146,8 @@ class Handler(SimpleHTTPRequestHandler):
             return
         try:
             data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError("request body must be a JSON object")
             result = build_visual_hull(data.get("views"), data.get("resolution", 32))
             payload = result["glb"]
             self.send_response(200)

@@ -108,8 +108,8 @@ def build_visual_hull(views, resolution=32):
     faces = [
         (-1, 0, 0, lambda x,y,z: [(x,y,z),(x,y,z+1),(x,y+1,z+1),(x,y+1,z)]),
         (1, 0, 0, lambda x,y,z: [(x+1,y,z),(x+1,y+1,z),(x+1,y+1,z+1),(x+1,y,z+1)]),
-        (0, -1, 0, lambda x,y,z: [(x,y,z),(x+1,y,z),(x+1,y,z+1),(x,y,z+1)]),
-        (0, 1, 0, lambda x,y,z: [(x,y+1,z),(x,y+1,z+1),(x+1,y+1,z+1),(x+1,y+1,z)]),
+        (0, -1, 0, lambda x,y,z: [(x,y+1,z),(x,y+1,z+1),(x+1,y+1,z+1),(x+1,y+1,z)]),
+        (0, 1, 0, lambda x,y,z: [(x,y,z),(x+1,y,z),(x+1,y,z+1),(x,y,z+1)]),
         (0, 0, -1, lambda x,y,z: [(x,y,z),(x,y+1,z),(x+1,y+1,z),(x+1,y,z)]),
         (0, 0, 1, lambda x,y,z: [(x,y,z+1),(x+1,y,z+1),(x+1,y+1,z+1),(x,y+1,z+1)]),
     ]

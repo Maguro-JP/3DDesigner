@@ -126,6 +126,19 @@ class FigureMeshTests(unittest.TestCase):
         # is the string grid cropped to the rightmost filled cell (33).
         self.assertEqual(grid, [row[:34] for row in parse_mask(self.mask)])
 
+    def test_oversized_span_is_rejected_before_allocating_the_grid(self):
+        # 幅の上限チェックより前に巨大なグリッドを確保すると、悪意ある
+        # span 1つで GB 級のメモリを確保してしまう。上限で弾くのが先。
+        import tracemalloc
+        tracemalloc.start()
+        try:
+            with self.assertRaises(FigureError):
+                parse_mask([[[0, 3_000_000]]])
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 1_000_000)
+
     def test_empty_and_degenerate_masks_are_rejected(self):
         for bad in ([], ["0000", "0000"], ["010", "01"], ["0201", "0101"], 42):
             with self.assertRaises(FigureError, msg=repr(bad)):
