@@ -40,6 +40,31 @@ class WearingReportEndpointTest(unittest.TestCase):
         self.assertTrue(report["ok"])
         self.assertEqual(report["seams"][0]["gap_mm"], 0.0)
 
+    def test_garment_only_document_is_400(self):
+        doc = wearing_doc()
+        doc["panels"] = [p for p in doc["panels"] if p["role"] == "garment"]
+        status, body = self.post(doc)
+        self.assertEqual(status, 400)
+        self.assertIn("body panel", body["error"])
+
+    def test_body_only_document_is_400(self):
+        doc = wearing_doc()
+        doc["panels"] = [p for p in doc["panels"] if p["role"] == "body"]
+        doc["boundaries"] = []
+        doc["seams"] = []
+        status, body = self.post(doc)
+        self.assertEqual(status, 400)
+        self.assertIn("garment panel", body["error"])
+
+    def test_no_seams_still_checks_interference(self):
+        doc = wearing_doc()
+        doc["seams"] = []
+        status, report = self.post(doc)
+        self.assertEqual(status, 200)
+        self.assertTrue(report["ok"])
+        self.assertEqual(len(report["pairs"]), 2)
+        self.assertEqual(report["seams"], [])
+
     def test_invalid_document_is_400(self):
         status, body = self.post({"schema": "nope"})
         self.assertEqual(status, 400)
