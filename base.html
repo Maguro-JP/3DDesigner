@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3DDesigner | 素体からフィギュア</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f6;color:#192b3a;font:15px/1.5 system-ui}header{background:#132c45;color:white;padding:18px 24px}main{max-width:1100px;margin:auto;padding:20px}.card{background:#fff;border-radius:12px;padding:18px;margin-bottom:16px}.views{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}.view{border:1px solid #d4dde4;border-radius:8px;padding:10px}.view canvas{width:100%;height:auto;background:#f8fafc;border:1px solid #ddd}label{display:block;margin:8px 0}input,button,select{font:inherit}button{background:#17699a;color:white;border:0;border-radius:7px;padding:10px 14px;margin:8px 4px 8px 0;cursor:pointer}button:disabled{opacity:.5}small{color:#536271}#status{white-space:pre-wrap;min-height:2em}@media(max-width:760px){.views{grid-template-columns:1fr}}
+</style>
+<header><strong>3DDesigner — 素体からフィギュア</strong></header>
+<main>
+<section class="card"><h1>女の子の素体を実寸パラメータから生成</h1><p>画像からの推定でも、外部の人体モデルでもなく、3DDesigner 自身が解剖学のランドマーク（顎・肩・バスト・ウエスト・ヒップ・股・膝・足首）と頭部の造形（顎・唇・鼻・眼窩）を持つ断面を積み上げて素体を生成します。身長・頭身・肩幅・各周長を実寸で指定できます。Blender は不要で、生成は一瞬です。服も髪も付かない、体の土台だけが出ます。</p>
+<div class="views">
+<div class="view"><b>素体のパラメータ（m）</b>
+<label>身長 <span id="heightv">1.58</span><input id="height" type="range" min="1.30" max="1.90" step="0.01" value="1.58"></label>
+<label>頭身 <span id="headsv">7.0</span><input id="heads" type="range" min="5.5" max="8.5" step="0.1" value="7"></label>
+<label>肩幅 <span id="shoulder_widthv">0.365</span><input id="shoulder_width" type="range" min="0.30" max="0.50" step="0.005" value="0.365"></label>
+<label>バスト周長 <span id="bustv">0.84</span><input id="bust" type="range" min="0.65" max="1.15" step="0.01" value="0.84"></label>
+<label>ウエスト周長 <span id="waistv">0.62</span><input id="waist" type="range" min="0.48" max="0.95" step="0.01" value="0.62"></label>
+<label>ヒップ周長 <span id="hipv">0.90</span><input id="hip" type="range" min="0.68" max="1.20" step="0.01" value="0.90"></label>
+<label>首周長 <span id="neck_girthv">0.32</span><input id="neck_girth" type="range" min="0.26" max="0.42" step="0.005" value="0.32"></label>
+<label>鼻の突出 <span id="nose_protrusionv">0.022</span><input id="nose_protrusion" type="range" min="0.012" max="0.035" step="0.001" value="0.022"></label>
+<button id="gen">素体GLBを生成</button><div id="status" role="status" aria-live="polite">パラメータを決めて生成してください。</div>
+</div>
+<div class="view"><b>生成メッシュの投影</b><canvas id="pproj" width="256" height="512"></canvas><small>正面</small><canvas id="sproj" width="256" height="512"></canvas><small>側面（生成後にGLBの頂点を描きます）</small></div>
+</div>
+<p><b>他の経路との違い:</b> 「1枚の画像から」は正面シルエットから奥行きと背面を楕円断面で推定します。「人体モデル（MPFB）から」は外部モデルそのものを使います。こちらは 3DDesigner 自身の工程で、寸法はすべてパラメータの設計値です（実在人物の計測・復元ではありません）。</p>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const KEYS=['height','heads','shoulder_width','bust','waist','hip','neck_girth','nose_protrusion'];
+for(const k of KEYS){$(k).addEventListener('input',()=>{$(k+'v').textContent=(+$(k).value).toFixed(3).replace(/0+$/,'').replace(/\.$/,'')})}
+function drawProjection(glbBytes,canvasId,side){
+  const W=256,H=512,c=$(canvasId),g=c.getContext('2d');g.fillStyle='#f8fafc';g.fillRect(0,0,W,H);
+  const view=new DataView(glbBytes),jsonLen=view.getUint32(12,true),doc=JSON.parse(new TextDecoder().decode(new Uint8Array(glbBytes,20,jsonLen)));
+  const binOff=12+8+jsonLen,bin=new Uint8Array(glbBytes,binOff+8,view.getUint32(binOff,true));
+  const prims=[];let minA=1e9,maxA=-1e9,minY=1e9,maxY=-1e9;
+  doc.meshes.forEach(m=>{m.primitives.forEach(p=>{
+    const acc=doc.accessors[p.attributes.POSITION];prims.push(acc);
+    const a=side?2:0;minA=Math.min(minA,acc.min[a]);maxA=Math.max(maxA,acc.max[a]);minY=Math.min(minY,acc.min[1]);maxY=Math.max(maxY,acc.max[1]);
+  })});
+  const spanA=Math.max(1e-9,maxA-minA),spanY=Math.max(1e-9,maxY-minY),s=Math.min(W/spanA,H/spanY)*0.96;
+  g.fillStyle='#17699a';
+  prims.forEach(acc=>{const bv=doc.bufferViews[acc.bufferView];
+    const pos=new Float32Array(bin.buffer,bin.byteOffset+(bv.byteOffset||0)+(acc.byteOffset||0),acc.count*3);
+    for(let i=0;i<acc.count;i++){const a=pos[i*3+(side?2:0)],x=W/2+(a-(minA+maxA)/2)*s,y=H/2-((pos[i*3+1]-(minY+maxY)/2)*s);g.fillRect(x,y,1.4,1.4)}
+  });
+}
+$('gen').onclick=async()=>{
+  const b=$('gen');b.disabled=true;$('status').textContent='素体を生成しています…';
+  try{
+    const body={};for(const k of KEYS)body[k]=+$(k).value;
+    const r=await fetch('/api/base-body',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!r.ok){const e=await r.json().catch(()=>({error:'generation failed'}));throw Error(e.error||'generation failed')}
+    const info=JSON.parse(r.headers.get('X-Figure-Info')||'{}'),blob=await r.blob(),buf=await blob.arrayBuffer();
+    drawProjection(buf,'pproj',false);drawProjection(buf,'sproj',true);
+    const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='base-body.glb';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
+    const m=info.measurements||{};
+    $('status').textContent='GLBを出力しました。身長: '+(m.height_m||'?')+' m / 頭身: '+(m.heads_measured||'?')+' / バスト幅: '+(m.bust_width_m||'?')+' m / ウエスト幅: '+(m.waist_width_m||'?')+' m / ヒップ幅: '+(m.hip_width_m||'?')+' m\n3DDesigner 自身のパラメータ生成です。寸法は設計値で、実在人物の計測ではありません。';
+  }catch(e){$('status').textContent='生成失敗: '+e.message}finally{b.disabled=false}
+};
+</script></html>

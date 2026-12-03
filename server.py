@@ -8,6 +8,7 @@ from visual_hull import build_visual_hull
 from shape_format import ShapeError, verify_wearing
 from figure_loft import FigureError, build_figure
 from figure_human import HumanFigureError, build_human_figure
+from figure_base import BaseBodyError, build_base_body
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 512 * 1024
 class Handler(SimpleHTTPRequestHandler):
@@ -47,6 +48,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if route.path == "/api/human-figure":
             self.handle_human_figure(length)
+            return
+        if route.path == "/api/base-body":
+            self.handle_base_body(length)
             return
         if route.path != "/api/mesh":
             self.send_error(404)
@@ -162,6 +166,31 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
         except (HumanFigureError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
+            payload = json.dumps({"error": str(e)}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    def handle_base_body(self, length):
+        if length < 0 or length > MAX_BODY:
+            self.send_error(413, "Invalid base body request size")
+            return
+        try:
+            data = json.loads(self.rfile.read(length)) if length > 0 else {}
+            if not isinstance(data, dict):
+                raise ValueError("request body must be a JSON object")
+            result = build_base_body(data)
+            payload = result["glb"]
+            self.send_response(200)
+            self.send_header("Content-Type", "model/gltf-binary")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Content-Disposition", 'attachment; filename="base-body.glb"')
+            self.send_header("X-Figure-Info", json.dumps(result["info"], separators=(",", ":")))
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BaseBodyError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
             payload = json.dumps({"error": str(e)}).encode()
             self.send_response(400)
             self.send_header("Content-Type", "application/json; charset=utf-8")
