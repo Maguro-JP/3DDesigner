@@ -80,6 +80,15 @@ class ValidationTest(unittest.TestCase):
         with self.assertRaises(sf.ShapeError):
             sf.validate_shape(doc)
 
+    def test_non_numeric_outline_coordinate_is_shape_error(self):
+        # Regression: a non-numeric outline coordinate used to leak a raw
+        # ValueError out of validate_shape instead of the documented
+        # ShapeError (float() inside mesh_core is not wrapped by _panel_map).
+        doc = wearing_doc()
+        doc["panels"][0]["outline"] = [[0, 0], [100, 0], [100, "abc"], [0, 100]]
+        with self.assertRaises(sf.ShapeError):
+            sf.validate_shape(doc)
+
 
 class ConversionTest(unittest.TestCase):
     def test_from_fashion_shape(self):
@@ -94,6 +103,28 @@ class ConversionTest(unittest.TestCase):
         with self.assertRaises(sf.ShapeError):
             sf.from_fashion_shape({"schema": "other", "unit": "mm",
                                    "points": [[0, 0], [1, 0], [1, 1]]})
+
+    def test_from_fashion_shape_rejects_three_coordinate_point(self):
+        # Regression: a 3-coordinate point used to be silently truncated
+        # to its first two coordinates.
+        with self.assertRaises(sf.ShapeError):
+            sf.from_fashion_shape({"schema": "fashiondesigner.shape.v2", "unit": "mm",
+                                   "points": [[0, 0, 9], [100, 0, 9],
+                                              [100, 100, 9], [0, 100, 9]]})
+
+    def test_from_fashion_shape_rejects_string_point(self):
+        # Regression: the string "12" used to be accepted as the point
+        # (1.0, 2.0) by indexing its characters.
+        with self.assertRaises(sf.ShapeError):
+            sf.from_fashion_shape({"schema": "fashiondesigner.shape.v2", "unit": "mm",
+                                   "points": ["12", [100, 0], [100, 100], [0, 100]]})
+
+    def test_from_fashion_shape_rejects_non_numeric_coordinate(self):
+        # Regression: a non-numeric coordinate used to leak a raw
+        # ValueError instead of the documented ShapeError.
+        with self.assertRaises(sf.ShapeError):
+            sf.from_fashion_shape({"schema": "fashiondesigner.shape.v2", "unit": "mm",
+                                   "points": [["a", 0], [100, 0], [100, 100], [0, 100]]})
 
     def test_parametric_body_is_valid_and_measurable(self):
         doc = sf.parametric_body({"height": 1700})

@@ -98,7 +98,10 @@ def _panel_map(doc) -> dict[str, dict]:
             raise ShapeError(f"panel {pid}: role must be 'body' or 'garment'")
         try:
             mesh_core.triangulate(panel.get("outline") or [])
-        except (mesh_core.GeometryError, TypeError) as exc:
+        except (mesh_core.GeometryError, TypeError, ValueError) as exc:
+            # ValueError: float() inside mesh_core rejects a non-numeric
+            # coordinate with a bare ValueError; the documented contract
+            # for an invalid document is ShapeError.
             raise ShapeError(f"panel {pid}: invalid outline: {exc}") from exc
         depth = _num(panel.get("depth"), f"panel {pid} depth")
         if depth <= 0:
@@ -242,10 +245,16 @@ def from_fashion_shape(data, *, panel_id: str = "garment", depth: float = 10.0,
     points = data.get("points")
     if not isinstance(points, list) or len(points) < 3:
         raise ShapeError("fashion shape needs at least 3 points")
+    outline = []
+    for point in points:
+        if not isinstance(point, (list, tuple)) or len(point) != 2:
+            raise ShapeError("fashion shape points must be [x, y] pairs")
+        outline.append([_num(point[0], "fashion shape point x"),
+                        _num(point[1], "fashion shape point y")])
     panel = {
         "id": panel_id,
         "role": "garment",
-        "outline": [[float(p[0]), float(p[1])] for p in points],
+        "outline": outline,
         "depth": float(depth),
     }
     if placement:
