@@ -9,6 +9,14 @@ This is the second figure route next to figure_loft:
   every side - front, sides and back - with eyes, brows, lashes, skin and
   hair attached. Nothing is inferred from an image.
 
+The builder post-processes the model before export: the hair cards are
+subdivided and relaxed into one surface (the stacked-card banding is a
+geometry artefact of the card shells), the skin material gains
+subsurface scattering and a baked roughness variation so it does not
+read as flat plastic, and - unless pose="apose" is requested - the
+rigid A-pose is relaxed into a natural standing pose by the
+deformation field in human_pose.py.
+
 The generation needs a local Blender install with the MPFB add-on and its
 system assets. Blender is located the same way the Blender job harness does
 it: $BLENDER_BIN first, then the newest ~/workspace/blender/blender-*/
@@ -54,9 +62,14 @@ DEFAULTS = {
     "cupsize": 0.55,
     "firmness": 0.55,
     "hair": "long",
+    "pose": "natural",
 }
 
 HAIR_CHOICES = ("long", "bob", "short", "none")
+
+# "natural" relaxes the model's rigid A-pose into a natural standing
+# pose; "apose" exports the model exactly as MPFB poses it.
+POSE_CHOICES = ("natural", "apose")
 
 
 class HumanFigureError(ValueError):
@@ -86,8 +99,9 @@ def validate_options(options) -> dict:
     """Normalise user options to the parameter dict the builder consumes.
 
     Every macro parameter is a number inside its 0..1 range; hair must be
-    one of HAIR_CHOICES. Anything else raises HumanFigureError so the API
-    can answer 400 instead of passing junk into Blender.
+    one of HAIR_CHOICES and pose one of POSE_CHOICES. Anything else
+    raises HumanFigureError so the API can answer 400 instead of passing
+    junk into Blender.
     """
     if options is None:
         options = {}
@@ -98,10 +112,11 @@ def validate_options(options) -> dict:
         raise HumanFigureError(f"unknown option(s): {', '.join(unknown)}")
     params = dict(DEFAULTS)
     for key, value in options.items():
-        if key == "hair":
-            if value not in HAIR_CHOICES:
+        if key in ("hair", "pose"):
+            choices = HAIR_CHOICES if key == "hair" else POSE_CHOICES
+            if value not in choices:
                 raise HumanFigureError(
-                    f"hair must be one of {', '.join(HAIR_CHOICES)}")
+                    f"{key} must be one of {', '.join(choices)}")
             params[key] = value
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
