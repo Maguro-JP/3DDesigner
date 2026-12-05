@@ -507,9 +507,14 @@ def verify_wearing(doc, *, seam_tolerance_mm: float = 1.0) -> dict:
     negative (minus the distance to the surface, an estimate of how deep
     the deepest sample sits). Pairs whose bounding boxes are disjoint still
     get a clearance figure. ``ok`` is True only when no pair penetrates and
-    every seam meets within ``seam_tolerance_mm``.
+    every seam meets within ``seam_tolerance_mm``. At least one body panel and
+    one garment panel are required; seams are optional.
     """
-    validate_shape(doc)
+    summary = validate_shape(doc)
+    if not summary["body_panels"]:
+        raise ShapeError("wearing verification requires at least one body panel")
+    if not summary["garment_panels"]:
+        raise ShapeError("wearing verification requires at least one garment panel")
     panels = _panel_map(doc)
     meshes = {pid: panel_mesh(p) for pid, p in panels.items()}
     body_ids = [pid for pid, p in panels.items() if p["role"] == "body"]
@@ -565,7 +570,7 @@ def verify_wearing(doc, *, seam_tolerance_mm: float = 1.0) -> dict:
     )
     return {
         "ok": ok,
-        "summary": validate_shape(doc),
+        "summary": summary,
         "pairs": pairs,
         "seams": seam_reports,
         "seam_tolerance_mm": seam_tolerance_mm,
