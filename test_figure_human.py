@@ -51,81 +51,6 @@ class ValidateOptionsTest(unittest.TestCase):
         with self.assertRaises(HumanFigureError):
             validate_options([1, 2, 3])
 
-    def test_pose_default_and_choices(self):
-        self.assertEqual(validate_options(None)["pose"], "natural")
-        self.assertEqual(validate_options({"pose": "apose"})["pose"],
-                         "apose")
-        self.assertEqual(validate_options({"pose": "natural"})["pose"],
-                         "natural")
-        with self.assertRaises(HumanFigureError):
-            validate_options({"pose": "tpose"})
-        with self.assertRaises(HumanFigureError):
-            validate_options({"pose": 1.0})
-
-
-try:
-    import numpy as np
-
-    import human_pose
-except ImportError:  # pragma: no cover - numpy ships with Blender
-    np = None
-
-
-@unittest.skipUnless(np is not None, "numpy not available")
-class PoseFieldTest(unittest.TestCase):
-    """Numerical contract of the natural-pose deformation field.
-
-    The field was once broken by a single-character transcription error
-    in the rotation matrix (a '+' became a '*'), which silently turned
-    rotations into collapses. These tests pin the behaviour so a broken
-    field fails loudly instead of deforming exported figures.
-    """
-
-    SHOULDER = np.array([0.200, -0.010, 1.330])
-    AXIS = np.array([0.487, -0.628, -0.607])
-
-    def _cloud(self):
-        rng = np.random.default_rng(3)
-        axis = self.AXIS / np.linalg.norm(self.AXIS)
-        pts = []
-        for sgn in (1.0, -1.0):
-            shoulder = self.SHOULDER * np.array([sgn, 1.0, 1.0])
-            arm_axis = axis * np.array([sgn, 1.0, 1.0])
-            for t in np.linspace(0.05, 0.75, 40):
-                pts.append(shoulder + arm_axis * t
-                           + rng.normal(0, 0.01, 3))
-            for _ in range(60):
-                pts.append(np.array([rng.uniform(-0.16, 0.16),
-                                     rng.uniform(-0.12, 0.12),
-                                     rng.uniform(0.3, 1.45)]))
-        return np.array(pts), axis
-
-    def test_rot_matrix_is_a_proper_rotation(self):
-        for axis, angle in (((1, 0, 0), 41.4), ((0, 1, 0), 23.4),
-                            ((0, 0, 1), 77.0), ((1, 2, 3), 33.0)):
-            rot = human_pose.rot_matrix(axis, angle)
-            self.assertAlmostEqual(float(np.linalg.det(rot)), 1.0,
-                                   places=9)
-            self.assertLess(
-                float(np.abs(rot @ rot.T - np.eye(3)).max()), 1e-9)
-
-    def test_fingertip_moves_inward_and_down_head_untouched(self):
-        cloud, axis = self._cloud()
-        axes, centroids = human_pose.compute_landmarks(cloud)
-        original = cloud.copy()
-        human_pose.apply_pose(cloud, axes, centroids)
-        self.assertTrue(np.array_equal(cloud, original),
-                        "apply_pose must not mutate its input")
-        tip = self.SHOULDER + axis * 0.75
-        moved = human_pose.apply_pose(tip[None, :], axes, centroids)[0]
-        self.assertLess(abs(moved[0]), abs(tip[0]) - 0.1)
-        self.assertLess(moved[2], tip[2] - 0.1)
-        head = np.array([[0.0, 0.0, 1.60]])
-        self.assertTrue(np.allclose(
-            human_pose.apply_pose(head, axes, centroids), head),
-            "the field must never touch the head")
-
-
 
 class BuildWithoutBlenderTest(unittest.TestCase):
     def test_missing_blender_is_a_clear_error(self):
@@ -211,51 +136,18 @@ class EndToEndTest(unittest.TestCase):
         # stays well under 3 m in every dimension.
         for e in extents:
             self.assertTrue(all(v < 3.0 for v in e), extents)
-        # The default build is the finished figure: natural pose, the
-        # hair cards subdivided far beyond the raw asset, and a baked
-        # roughness map on the skin materials.
-        self.assertEqual(result["info"]["pose"], "natural")
-        hair_counts = []
-        for node in doc.get("nodes", []):
-            if "long01" in node.get("name", "") and "mesh" in node:
-                mesh = doc["meshes"][node["mesh"]]
-                hair_counts += [
-                    doc["accessors"][p["attributes"]["POSITION"]]["count"]
-                    for p in mesh["primitives"]]
-        self.assertTrue(hair_counts and max(hair_counts) > 10000,
-                        hair_counts)
-        body_mats = [m for m in doc.get("materials", [])
-                     if m.get("name") == "Human.body"]
-        self.assertTrue(body_mats)
-        pbr = body_mats[0].get("pbrMetallicRoughness", {})
-        self.assertIn("metallicRoughnessTexture", pbr)
 
-    def test_natural_pose_narrows_the_body(self):
-        def body_width(payload):
-            doc = glb_json(payload)
-            widths = []
-            for node in doc.get("nodes", []):
-                if node.get("name") != "Human" or "mesh" not in node:
-                    continue
-                for prim in doc["meshes"][node["mesh"]]["primitives"]:
-                    acc = doc["accessors"][prim["attributes"]["POSITION"]]
-                    widths.append((acc["count"],
-                                   acc["max"][0] - acc["min"][0]))
-            # The skin primitive is by far the largest one.
-            return max(widths)[1]
-
-        apose = build_human_figure({"hair": "none", "pose": "apose"},
-                                   timeout=600)
-        natural = build_human_figure({"hair": "none", "pose": "natural"},
-                                     timeout=600)
-        self.assertEqual(apose["info"]["pose"], "apose")
-        self.assertEqual(natural["info"]["pose"], "natural")
-        # Arms hanging at the sides instead of held out diagonally:
-        # the posed body is much narrower, at the same height.
-        self.assertLess(body_width(natural["glb"]),
-                        body_width(apose["glb"]) - 0.15)
-        self.assertAlmostEqual(apose["info"]["height_m"],
-                                 natural["info"]["height_m"], delta=0.02)
+    def test_skin_asset_follows_gender_age_and_ethnicity(self):
+        # Default parameters keep the historical young caucasian female
+        # skin; a different mix must select the matching MPFB skin asset
+        # instead of always using the default one.
+        result = build_human_figure({"hair": "none"}, timeout=600)
+        self.assertEqual(result["info"]["skin"],
+                         "young_caucasian_female.mhmat")
+        result = build_human_figure(
+            {"hair": "none", "gender": 0.0, "age": 0.9,
+             "caucasian": 0.2, "african": 0.8}, timeout=600)
+        self.assertEqual(result["info"]["skin"], "old_african_male.mhmat")
 
 
 if __name__ == "__main__":

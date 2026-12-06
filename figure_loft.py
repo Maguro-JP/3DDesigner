@@ -63,17 +63,24 @@ def parse_mask(mask):
     width = None
     if kind == "string":
         width = len(mask[0])
+        if not 2 <= width <= MAX_WIDTH:
+            # Reject before building the grid, like the span form does.
+            raise FigureError(f"mask width must be from 2 to {MAX_WIDTH} cells")
         for row in mask:
             if len(row) != width or set(row) - {"0", "1"}:
                 raise FigureError("string mask rows must share one width of 0/1 characters")
             grid.append([c == "1" for c in row])
     elif kind == "cells":
         width = max(len(row) for row in mask)
+        if not 2 <= width <= MAX_WIDTH:
+            raise FigureError(f"mask width must be from 2 to {MAX_WIDTH} cells")
         for row in mask:
             if not row:
                 grid.append([False] * width)
                 continue
-            if len(row) != width or any(v not in (0, 1) or isinstance(v, bool) for v in row):
+            if len(row) != width or any(
+                    not isinstance(v, int) or isinstance(v, bool)
+                    or v not in (0, 1) for v in row):
                 raise FigureError("cell mask rows must share one width of 0/1 integers")
             grid.append([v == 1 for v in row])
     else:
@@ -143,7 +150,7 @@ def _smooth_profiles(profiles, passes):
             for left, right in spans:
                 centre, half = (left + right) / 2.0, (right - left) / 2.0
                 total, weight = centre * 0.5, 0.5
-                total_half, weight_half = half * 0.5, 0.5
+                total_half = half * 0.5  # weight_half always equals weight
                 for j in (i - 1, i + 1):
                     if not 0 <= j < len(profiles):
                         continue
@@ -156,8 +163,7 @@ def _smooth_profiles(profiles, passes):
                         total += (best[0] + best[1]) / 2.0 * 0.25
                         total_half += (best[1] - best[0]) / 2.0 * 0.25
                         weight += 0.25
-                        weight_half += 0.25
-                centre, half = total / weight, total_half / weight_half
+                centre, half = total / weight, total_half / weight
                 out_spans.append((centre - half, centre + half))
             smoothed.append(out_spans)
         profiles = smoothed
@@ -306,7 +312,6 @@ def front_projection_iou(vertices, faces, mask):
     grid = parse_mask(mask)
     height, width = len(grid), len(grid[0])
     eps = 0.01 / width
-    covered = [[False] * width for _ in range(height)]
     intervals: list[list[tuple[float, float]]] = [[] for _ in range(height)]
     for face in faces:
         points = [vertices[index] for index in face]
@@ -341,7 +346,6 @@ def front_projection_iou(vertices, faces, mask):
         for x in range(width):
             centre = (x + 0.5) / width - 0.5
             hit = any(lo - 1e-9 <= centre <= hi + 1e-9 for lo, hi in merged)
-            covered[row][x] = hit
             if hit and grid[row][x]:
                 intersection += 1
             if hit or grid[row][x]:

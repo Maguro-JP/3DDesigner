@@ -235,8 +235,10 @@ def from_fashion_shape(data, *, panel_id: str = "garment", depth: float = 10.0,
     """Convert a FashionDesigner ``fashiondesigner.shape.v2`` document.
 
     That format is a single outline (unit mm, points); it becomes one garment
-    panel whose single boundary ``<panel_id>.outline`` runs over the whole
-    outline so other panels can be sewn to it.
+    panel whose single boundary ``<panel_id>.outline`` runs from the first
+    vertex to the last in outline order. The closing edge (last vertex back
+    to the first) is not part of the boundary, because a boundary whose
+    ``from`` equals its ``to`` is rejected by design.
     """
     if not isinstance(data, dict) or data.get("schema") != "fashiondesigner.shape.v2":
         raise ShapeError("expected a fashiondesigner.shape.v2 document")
@@ -251,11 +253,14 @@ def from_fashion_shape(data, *, panel_id: str = "garment", depth: float = 10.0,
             raise ShapeError("fashion shape points must be [x, y] pairs")
         outline.append([_num(point[0], "fashion shape point x"),
                         _num(point[1], "fashion shape point y")])
+    depth_value = _num(depth, "fashion shape depth")
+    if depth_value <= 0:
+        raise ShapeError("fashion shape depth must be positive")
     panel = {
         "id": panel_id,
         "role": "garment",
         "outline": outline,
-        "depth": float(depth),
+        "depth": depth_value,
     }
     if placement:
         panel["placement"] = placement
@@ -509,7 +514,7 @@ def verify_wearing(doc, *, seam_tolerance_mm: float = 1.0) -> dict:
     get a clearance figure. ``ok`` is True only when no pair penetrates and
     every seam meets within ``seam_tolerance_mm``.
     """
-    validate_shape(doc)
+    summary = validate_shape(doc)
     panels = _panel_map(doc)
     meshes = {pid: panel_mesh(p) for pid, p in panels.items()}
     body_ids = [pid for pid, p in panels.items() if p["role"] == "body"]
@@ -560,12 +565,15 @@ def verify_wearing(doc, *, seam_tolerance_mm: float = 1.0) -> dict:
             "meets": gap <= seam_tolerance_mm,
         })
 
-    ok = all(not p["penetrating"] for p in pairs) and all(
+    # With no garment/body pair there is nothing the check actually
+    # examined; reporting ok=True would confuse "no target" with "no
+    # penetration", so an empty pair list is not a pass.
+    ok = bool(pairs) and all(not p["penetrating"] for p in pairs) and all(
         s["meets"] for s in seam_reports
     )
     return {
         "ok": ok,
-        "summary": validate_shape(doc),
+        "summary": summary,
         "pairs": pairs,
         "seams": seam_reports,
         "seam_tolerance_mm": seam_tolerance_mm,

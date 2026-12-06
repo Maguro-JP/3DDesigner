@@ -1,0 +1,6 @@
+[project]
+name = "designer3d"
+version = "1.0.0"
+description = "3DDesigner: 2D shapes and silhouettes to 3D meshes (pure Python, localhost server)"
+requires-python = ">=3.10"
+dependencies = []

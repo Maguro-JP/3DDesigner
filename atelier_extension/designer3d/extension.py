@@ -41,6 +41,9 @@ def load_core():
 
 def preset_points(kind: str, width: float, height: float) -> list[tuple[float, float]]:
     """形の見本を、幅・高さに合わせて点列（画像座標、y は下向き）にする"""
+    if kind not in ("rect", "circle", "triangle", "ell"):
+        # 未知の形を無言で長方形に化けさせない。
+        raise ValueError(f"unknown preset shape: {kind!r}")
     if kind == "circle":
         pts = [(50 + 50 * math.cos(2 * math.pi * i / 24), 50 + 50 * math.sin(2 * math.pi * i / 24))
                for i in range(24)]
@@ -158,7 +161,11 @@ class MeshDialog(QDialog):
             return
         path, _ = QFileDialog.getSaveFileName(self, "OBJで保存", "model.obj", "OBJ (*.obj)")
         if path:
-            Path(path).write_text(obj, encoding="utf-8")
+            try:
+                Path(path).write_text(obj, encoding="utf-8")
+            except OSError as e:   # ディスク満杯・権限なし等はダイアログを落とさず理由を出す
+                self.status.setText(f"保存できませんでした: {e}")
+                QMessageBox.warning(self, "保存できません", str(e))
 
     def _save_glb(self):
         try:
@@ -168,17 +175,28 @@ class MeshDialog(QDialog):
             return
         path, _ = QFileDialog.getSaveFileName(self, "GLBで保存", "model.glb", "GLB (*.glb)")
         if path:
-            Path(path).write_bytes(glb)
+            try:
+                Path(path).write_bytes(glb)
+            except OSError as e:
+                self.status.setText(f"保存できませんでした: {e}")
+                QMessageBox.warning(self, "保存できません", str(e))
 
 
 class Designer3DExtension:
     name = "3d-designer"
 
+    def open_dialog(self, window) -> None:
+        """ダイアログを開く。生成側と同じく、失敗は無言で落とさず理由を出す"""
+        try:
+            MeshDialog(window).exec()
+        except Exception as e:   # noqa: BLE001  load_core 失敗など設置の壊れ
+            QMessageBox.warning(window, "3Dモデルを作れません", str(e))
+
     def attach(self, window) -> None:
         menu = QMenu(MENU, window)
         act = QAction("3Dモデルを作る…", window)
         act.setToolTip("輪郭の形と厚みから押し出しメッシュを作り、OBJ / GLB で保存します")
-        act.triggered.connect(lambda _=False: MeshDialog(window).exec())
+        act.triggered.connect(lambda _=False: self.open_dialog(window))
         menu.addAction(act)
         window.menuBar().addMenu(menu)
         window.designer3d_menu = menu   # 窓に参照を持たせる（メニューが消えないように）

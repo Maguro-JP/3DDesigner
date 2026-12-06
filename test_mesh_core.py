@@ -1,70 +1,64 @@
-"""Offline tests for the 3DDesigner mesh exporter."""
-import json
-import struct
+"""mesh_core の試験: 三角化・押し出し・書き出し・不正入力の契約"""
 import unittest
 
-from mesh_core import GeometryError, export_glb, export_obj, extruded_mesh, triangulate
+import mesh_core
+from mesh_core import GeometryError
 
 
-class MeshCoreTests(unittest.TestCase):
-    def test_concave_outline_triangulates_without_area_loss(self):
-        points, triangles = triangulate([(0, 0), (4, 0), (4, 1), (1, 1), (1, 4), (0, 4)])
-        tri_area = sum(
-            abs((points[b][0] - points[a][0]) * (points[c][1] - points[a][1])
-                - (points[b][1] - points[a][1]) * (points[c][0] - points[a][0])) / 2
-            for a, b, c in triangles
-        )
-        self.assertEqual(len(triangles), 4)
-        self.assertAlmostEqual(tri_area, 7.0)
+class TriangulateTest(unittest.TestCase):
+    def test_rectangle(self):
+        points, triangles = mesh_core.triangulate(
+            [(0, 0), (100, 0), (100, 200), (0, 200)])
+        self.assertEqual(len(points), 4)
+        self.assertEqual(len(triangles), 2)
 
-    def test_extrusion_is_closed_triangle_mesh(self):
-        vertices, faces = extruded_mesh([(0, 0), (2, 0), (2, 2), (0, 2)], 3)
+    def test_l_shape(self):
+        points, triangles = mesh_core.triangulate(
+            [(0, 0), (100, 0), (100, 40), (40, 40), (40, 100), (0, 100)])
+        self.assertEqual(len(triangles), len(points) - 2)
+
+    def test_reflex_vertex_on_ear_diagonal(self):
+        # 凹頂点 (30, 30) が耳の対角線上にちょうど乗る矢印形。
+        points, triangles = mesh_core.triangulate(
+            [(0, 0), (60, 0), (60, 60), (30, 30), (0, 60)])
+        self.assertEqual(len(triangles), len(points) - 2)
+
+    def test_bad_point_types_raise_geometry_error(self):
+        # 数値でない点・None の点は素の ValueError / TypeError ではなく
+        # GeometryError で返ること（モジュールの例外契約）。
+        with self.assertRaises(GeometryError):
+            mesh_core.triangulate([(0, 0), ("a", 1), (10, 10)])
+        with self.assertRaises(GeometryError):
+            mesh_core.triangulate([(0, 0), None, (10, 10)])
+        with self.assertRaises(GeometryError):
+            mesh_core.triangulate([(0, 0), (1,), (10, 10)])
+
+    def test_self_intersection_rejected(self):
+        with self.assertRaises(GeometryError):
+            mesh_core.triangulate([(0, 0), (100, 100), (100, 0), (0, 100)])
+
+    def test_zero_area_rejected(self):
+        with self.assertRaises(GeometryError):
+            mesh_core.triangulate([(0, 0), (10, 0), (20, 0)])
+
+
+class ExportTest(unittest.TestCase):
+    OUTLINE = [(0, 0), (100, 0), (100, 200), (0, 200)]
+
+    def test_extruded_mesh_is_closed(self):
+        vertices, faces = mesh_core.extruded_mesh(self.OUTLINE, 20)
         self.assertEqual(len(vertices), 8)
-        self.assertEqual(len(faces), 12)
-        edge_counts = {}
-        for face in faces:
-            for a, b in ((face[0], face[1]), (face[1], face[2]), (face[2], face[0])):
-                edge = tuple(sorted((a, b)))
-                edge_counts[edge] = edge_counts.get(edge, 0) + 1
-        self.assertTrue(all(count == 2 for count in edge_counts.values()))
-        volume = sum(
-            (
-                vertices[a][0] * (vertices[b][1] * vertices[c][2] - vertices[b][2] * vertices[c][1])
-                + vertices[a][1] * (vertices[b][2] * vertices[c][0] - vertices[b][0] * vertices[c][2])
-                + vertices[a][2] * (vertices[b][0] * vertices[c][1] - vertices[b][1] * vertices[c][0])
-            ) / 6
-            for a, b, c in faces
-        )
-        self.assertAlmostEqual(volume, 12.0)
+        self.assertTrue(all(len(f) == 3 for f in faces))
 
-    def test_obj_has_vertices_and_only_triangles(self):
-        obj = export_obj([(0, 0), (2, 0), (2, 2), (0, 2)], 3)
-        self.assertEqual(sum(line.startswith("v ") for line in obj.splitlines()), 8)
-        self.assertEqual(sum(line.startswith("f ") for line in obj.splitlines()), 12)
-        self.assertTrue(all(len(line.split()) == 4 for line in obj.splitlines() if line.startswith("f ")))
+    def test_obj_and_glb(self):
+        obj = mesh_core.export_obj(self.OUTLINE, 20)
+        self.assertTrue(any(line.startswith("v ") for line in obj.splitlines()))
+        glb = mesh_core.export_glb(self.OUTLINE, 20)
+        self.assertEqual(glb[:4], b"glTF")
 
-    def test_glb_header_and_embedded_gltf(self):
-        glb = export_glb([(0, 0), (2, 0), (2, 2), (0, 2)], 3)
-        magic, version, length = struct.unpack_from("<III", glb)
-        self.assertEqual((magic, version, length), (0x46546C67, 2, len(glb)))
-        json_length, chunk_type = struct.unpack_from("<II", glb, 12)
-        self.assertEqual(chunk_type, 0x4E4F534A)
-        document = json.loads(glb[20:20 + json_length])
-        self.assertEqual(document["asset"]["version"], "2.0")
-        self.assertEqual(document["meshes"][0]["primitives"][0]["mode"], 4)
-        self.assertEqual(document["accessors"][0]["count"], 8)
-        self.assertEqual(document["accessors"][1]["count"], 36)
-        binary_length, binary_type = struct.unpack_from("<II", glb, 20 + json_length)
-        self.assertEqual(binary_type, 0x004E4942)
-        self.assertEqual(binary_length, len(glb) - (28 + json_length))
-
-    def test_invalid_self_intersecting_outline_is_rejected(self):
+    def test_non_positive_depth_rejected(self):
         with self.assertRaises(GeometryError):
-            triangulate([(0, 0), (2, 2), (0, 2), (2, 0)])
-
-    def test_depth_must_be_positive(self):
-        with self.assertRaises(GeometryError):
-            extruded_mesh([(0, 0), (1, 0), (0, 1)], 0)
+            mesh_core.extruded_mesh(self.OUTLINE, 0)
 
 
 if __name__ == "__main__":

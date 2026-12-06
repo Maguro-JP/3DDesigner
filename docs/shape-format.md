@@ -20,10 +20,14 @@
      "depth": 30, "placement": {"offset": [0, 0], "z": 0}},
     {"id": "front", "role": "garment",
      "outline": [[-160, -10], [0, -10], [0, 510], [-160, 510]],
+     "depth": 10, "placement": {"offset": [0, 0], "z": 35}},
+    {"id": "back", "role": "garment",
+     "outline": [[0, -10], [160, -10], [160, 510], [0, 510]],
      "depth": 10, "placement": {"offset": [0, 0], "z": 35}}
   ],
   "boundaries": [
-    {"id": "front.right", "panel": "front", "from": 1, "to": 2}
+    {"id": "front.right", "panel": "front", "from": 1, "to": 2},
+    {"id": "back.left", "panel": "back", "from": 3, "to": 0}
   ],
   "seams": [
     {"id": "center", "a": "front.right", "b": "back.left"}
@@ -37,7 +41,7 @@
 
 ## 変換
 
-- `from_fashion_shape(data)`：FashionDesigner の `fashiondesigner.shape.v2`（単一輪郭）を garment パネル1枚の共通形式に変換します。輪郭全体を1つの境界として持ちます。
+- `from_fashion_shape(data)`：FashionDesigner の `fashiondesigner.shape.v2`（単一輪郭）を garment パネル1枚の共通形式に変換します。境界は輪郭の最初の頂点から最後の頂点までで、閉じ辺（最後→最初）は含みません（`from` と `to` が同じ境界は仕様上作れないため）。
 - `parametric_body(measurements)`：計測値（身長・胸幅・胸の厚み・頭の半径・脚幅・脚の厚み）から、胴・頭・両脚のプリミティブな押し出しパネルでできた body を返します。人体モデルではありません。
 - `merge_documents(...)`：body 文書と garment 文書を1つにまとめます（id の重複は拒否）。
 

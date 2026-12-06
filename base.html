@@ -17,6 +17,8 @@
 <label>ヒップ周長 <span id="hipv">0.90</span><input id="hip" type="range" min="0.68" max="1.20" step="0.01" value="0.90"></label>
 <label>首周長 <span id="neck_girthv">0.32</span><input id="neck_girth" type="range" min="0.26" max="0.42" step="0.005" value="0.32"></label>
 <label>鼻の突出 <span id="nose_protrusionv">0.022</span><input id="nose_protrusion" type="range" min="0.012" max="0.035" step="0.001" value="0.022"></label>
+<label>顔幅比 <span id="face_widthv">1.00</span><input id="face_width" type="range" min="0.85" max="1.10" step="0.01" value="1"></label>
+<label>顎幅比 <span id="jaw_ratiov">0.72</span><input id="jaw_ratio" type="range" min="0.55" max="0.85" step="0.01" value="0.72"></label>
 <button id="gen">素体GLBを生成</button><div id="status" role="status" aria-live="polite">パラメータを決めて生成してください。</div>
 </div>
 <div class="view"><b>生成メッシュの投影</b><canvas id="pproj" width="256" height="512"></canvas><small>正面</small><canvas id="sproj" width="256" height="512"></canvas><small>側面（生成後にGLBの頂点を描きます）</small></div>
@@ -27,7 +29,7 @@
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-const KEYS=['height','heads','shoulder_width','bust','waist','hip','neck_girth','nose_protrusion'];
+const KEYS=['height','heads','shoulder_width','bust','waist','hip','neck_girth','nose_protrusion','face_width','jaw_ratio'];
 for(const k of KEYS){$(k).addEventListener('input',()=>{$(k+'v').textContent=(+$(k).value).toFixed(3).replace(/0+$/,'').replace(/\.$/,'')})}
 function drawProjection(glbBytes,canvasId,side){
   const W=256,H=512,c=$(canvasId),g=c.getContext('2d');g.fillStyle='#f8fafc';g.fillRect(0,0,W,H);

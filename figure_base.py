@@ -88,6 +88,11 @@ def validate_options(options) -> dict:
         raise BaseBodyError(f"unknown option(s): {', '.join(unknown)}")
     params = dict(DEFAULTS)
     for key, value in options.items():
+        if key == "segments" and (isinstance(value, bool)
+                                  or not isinstance(value, int)):
+            # figure_loft requires an int here too; silently truncating
+            # 48.9 to 48 hid a caller bug.
+            raise BaseBodyError("segments must be an integer")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise BaseBodyError(f"{key} must be a number")
         if not math.isfinite(float(value)):
@@ -521,9 +526,14 @@ def base_body_parts(params):
     return vertices, faces, arms
 
 
-def base_body_mesh(params):
-    """Build the base body mesh. Returns (vertices, faces), metres, Y up."""
-    vertices, faces, arms = base_body_parts(params)
+def base_body_mesh(params, parts=None):
+    """Build the base body mesh. Returns (vertices, faces), metres, Y up.
+
+    ``parts`` may carry a prebuilt base_body_parts(params) result so a
+    caller that also needs the loft alone (build_base_body) does not pay
+    for the full generation twice.
+    """
+    vertices, faces, arms = parts if parts is not None else base_body_parts(params)
     vertices = list(vertices)
     faces = list(faces)
     for arm_v, arm_f in arms:
@@ -560,8 +570,10 @@ def measure_body(vertices, params, all_vertices=None):
 
     nose_band = _band(vertices, ana["chin"] + 0.40 * head_len,
                       ana["chin"] + 0.52 * head_len)
-    nose_tip_z = round(max((v[2] for v in nose_band if abs(v[0]) < 0.02),
-                           default=0.0), 4)
+    nose_candidates = [v[2] for v in nose_band if abs(v[0]) < 0.02]
+    # None (like width_at/depth_at) when the band is empty: 0.0 would be
+    # indistinguishable from a nose tip measured at z = 0.
+    nose_tip_z = round(max(nose_candidates), 4) if nose_candidates else None
     return {
         "height_m": round(max(v[1] for v in whole) - min(v[1] for v in whole), 4),
         "head_m": round(head_len, 4),
@@ -638,8 +650,9 @@ def build_base_body(options=None) -> dict:
     nothing is measured from or restored from a real person.
     """
     params = validate_options(options)
-    loft_v, loft_f, arms = base_body_parts(params)
-    vertices, faces = base_body_mesh(params)
+    parts = base_body_parts(params)
+    loft_v, loft_f, arms = parts
+    vertices, faces = base_body_mesh(params, parts)
     measurements = measure_body(loft_v, params, all_vertices=vertices)
     bbox = {
         "min": [round(min(v[i] for v in vertices), 6) for i in range(3)],

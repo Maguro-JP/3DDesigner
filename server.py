@@ -11,9 +11,22 @@ from figure_human import HumanFigureError, build_human_figure
 from figure_base import BaseBodyError, build_base_body
 ROOT = Path(__file__).resolve().parent
 MAX_BODY = 512 * 1024
+# Only the tool's own pages are public. The handler used to serve the
+# whole repository root (sources, tests, .claude/) over HTTP; localhost
+# binding was the only thing limiting that exposure.
+STATIC_FILES = {"", "index.html", "figure.html", "four-view.html",
+                "human.html", "base.html"}
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
+    def send_head(self):
+        name = urlsplit(self.path).path.lstrip("/")
+        if name not in STATIC_FILES:
+            self.send_error(404)
+            return None
+        if name == "":
+            self.path = "/index.html"
+        return super().send_head()
     def _content_length(self):
         """Content-Length as an int, or None when the header is not a number.
 
@@ -24,13 +37,15 @@ class Handler(SimpleHTTPRequestHandler):
             return int(self.headers.get("Content-Length", "0"))
         except ValueError:
             return None
-    def _send_error_json(self, message):
+    def _send_json_error(self, message, status=400):
         payload = json.dumps({"error": message}).encode()
-        self.send_response(400)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
+    def _send_error_json(self, message):
+        self._send_json_error(message, 400)
     def do_POST(self):
         route = urlsplit(self.path)
         length = self._content_length()
@@ -53,7 +68,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.handle_base_body(length)
             return
         if route.path != "/api/mesh":
-            self.send_error(404)
+            self._send_json_error(f"unknown route: {route.path}", 404)
             return
         if length <= 0 or length > MAX_BODY:
             self.send_error(413, "Invalid mesh request size")
@@ -62,6 +77,8 @@ class Handler(SimpleHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("request body must be a JSON object")
+            if data.get("unit", "mm") != "mm":
+                raise ValueError('unit must be "mm"')
             points, depth = data.get("points"), data.get("depth")
             if not isinstance(points, list):
                 raise ValueError("points must be an array")
@@ -81,12 +98,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
         except (GeometryError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
-            payload = json.dumps({"error": str(e)}).encode()
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._send_error_json(str(e))
 
     def handle_wearing_report(self, length):
         if length <= 0 or length > MAX_BODY:
@@ -102,12 +114,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
         except (ShapeError, GeometryError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
-            payload = json.dumps({"error": str(e)}).encode()
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._send_error_json(str(e))
 
     def handle_figure(self, length, query):
         if length <= 0 or length > MAX_BODY:
@@ -141,12 +148,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
         except (FigureError, GeometryError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
-            payload = json.dumps({"error": str(e)}).encode()
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._send_error_json(str(e))
 
     def handle_human_figure(self, length):
         if length < 0 or length > MAX_BODY:
@@ -166,12 +168,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
         except (HumanFigureError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
-            payload = json.dumps({"error": str(e)}).encode()
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._send_error_json(str(e))
 
     def handle_base_body(self, length):
         if length < 0 or length > MAX_BODY:
@@ -191,12 +188,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
         except (BaseBodyError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
-            payload = json.dumps({"error": str(e)}).encode()
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._send_error_json(str(e))
 
     def handle_visual_hull(self, length):
         if length <= 0 or length > MAX_BODY:
@@ -216,12 +208,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
         except (GeometryError, ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
-            payload = json.dumps({"error": str(e)}).encode()
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._send_error_json(str(e))
 
 if __name__ == "__main__":
     print("3DDesigner: http://127.0.0.1:8766/")

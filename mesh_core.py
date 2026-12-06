@@ -22,9 +22,18 @@ class GeometryError(ValueError):
 def _points(values: Iterable[Sequence[float]]) -> list[Point]:
     result: list[Point] = []
     for value in values:
-        if len(value) != 2:
-            raise GeometryError("Each outline point must have two coordinates")
-        x, y = float(value[0]), float(value[1])
+        try:
+            if len(value) != 2:
+                raise GeometryError("Each outline point must have two coordinates")
+            x, y = float(value[0]), float(value[1])
+        except GeometryError:
+            raise
+        except (TypeError, ValueError, IndexError, KeyError) as exc:
+            # A non-sequence point or a non-numeric coordinate used to leak
+            # a bare TypeError/ValueError; the module contract is
+            # GeometryError for every invalid outline.
+            raise GeometryError(
+                f"Each outline point must be two numbers: {exc}") from exc
         if not math.isfinite(x) or not math.isfinite(y):
             raise GeometryError("Outline coordinates must be finite")
         if not result or math.hypot(x - result[-1][0], y - result[-1][1]) > 1e-9:
@@ -97,9 +106,13 @@ def triangulate(values: Iterable[Sequence[float]]) -> tuple[list[Point], list[Tr
     eps = 1e-9
 
     def in_triangle(p: Point, a: Point, b: Point, c: Point) -> bool:
+        # Strictly inside only. A vertex lying exactly ON an ear edge or
+        # diagonal (common in orthogonal outlines, e.g. an L-shape whose
+        # reflex vertex sits on the diagonal) must not veto the ear: the
+        # vertex stays on the boundary of the remaining polygon.
         c1, c2, c3 = _orientation(a, b, p), _orientation(b, c, p), _orientation(c, a, p)
-        return (c1 >= -eps and c2 >= -eps and c3 >= -eps) or (
-            c1 <= eps and c2 <= eps and c3 <= eps
+        return (c1 > eps and c2 > eps and c3 > eps) or (
+            c1 < -eps and c2 < -eps and c3 < -eps
         )
 
     guard = 0

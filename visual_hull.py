@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import math
 import struct
 
 
@@ -19,6 +18,10 @@ def _validate_views(views, resolution):
     width, height = resolution, resolution * 2
     if not isinstance(views, dict) or set(VIEWS) - views.keys():
         raise VisualHullError("four silhouette views are required: front, back, left, right")
+    unknown = sorted(set(views) - set(VIEWS))
+    if unknown:
+        # A typo'd view name must not be silently ignored.
+        raise VisualHullError(f"unknown silhouette view(s): {', '.join(unknown)}")
     result = {}
     for name in VIEWS:
         rows = views[name]

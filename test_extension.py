@@ -66,6 +66,43 @@ class DialogTest(unittest.TestCase):
         self.assertTrue(self.dlg.preview.pixmap().isNull())
 
 
+@unittest.skipUnless(HAS_QT, "PySide6 が無い環境では拡張の試験をしない")
+class ExtensionRegressionTest(unittest.TestCase):
+    """2026-12-06 07:20 の探索指摘: 保存の書き込み例外・load_core 失敗・
+    未知の preset が無言で化ける問題の回帰試験"""
+
+    def setUp(self):
+        _app()
+
+    def test_unknown_preset_shape_is_an_error(self):
+        from designer3d.extension import preset_points
+        with self.assertRaises(ValueError):
+            preset_points("star", 100, 100)
+
+    def test_save_failure_warns_instead_of_crashing(self):
+        from unittest import mock
+        import designer3d.extension as ext
+        dlg = ext.MeshDialog()
+        bad = str(ROOT / "no-such-dir" / "model.obj")
+        with mock.patch.object(ext.QFileDialog, "getSaveFileName",
+                               return_value=(bad, "")), \
+             mock.patch.object(ext.QMessageBox, "warning",
+                               return_value=0) as warn:
+            dlg._save_obj()
+        self.assertTrue(warn.called)
+        self.assertIn("保存できませんでした", dlg.status.text())
+
+    def test_open_dialog_swallows_load_failure_with_a_warning(self):
+        from unittest import mock
+        import designer3d.extension as ext
+        with mock.patch.object(ext, "load_core",
+                               side_effect=ImportError("mesh_core.py が見つかりません")), \
+             mock.patch.object(ext.QMessageBox, "warning",
+                               return_value=0) as warn:
+            ext.EXTENSION.open_dialog(None)
+        self.assertTrue(warn.called)
+
+
 class DropInLoadTest(unittest.TestCase):
     """本体（AtelIer）の load_dropins で、インストールした形のフォルダが登録できること"""
 
@@ -79,7 +116,6 @@ class DropInLoadTest(unittest.TestCase):
             dst = Path(d) / "3DDesigner"
             shutil.copytree(ROOT / "atelier_extension", dst)
             shutil.copy2(ROOT / "mesh_core.py", dst / "mesh_core.py")
-            shutil.copy2(ROOT / "visual_hull.py", dst / "visual_hull.py")
             names = extensions.load_dropins(Path(d))
             self.assertIn("3d-designer", names)
             self.assertIn("3d-designer", [e.name for e in extensions.registered()])

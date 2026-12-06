@@ -1,14 +1,22 @@
 # CHANGELOG
 
-## 2026-12-05（人体フィギュアの仕上げ：髪・肌・ポーズ）
+## 1.0.0（2026-12-06）
 
-- 人体モデル経路（`POST /api/human-figure`）に3つの仕上げを追加した。いずれも一回きりの手作業ではなく、生成のたびに `blender_human_build.py` が自動で適用する工程である。
-- 髪：mhclo の髪は粗いカードの重なりで、重なりの段差が同心円状の帯として陰影に出ていた。カードを細分化（SIMPLE 2段）し、生え際・輪郭・毛先を凍結（境界分類＋前方12%の細帯＋下端10%、2リング膨張）したうえで、他の殻を含む近傍平均へ緩和（半径7mm・係数0.5・4回）して1つの流れに均すようにした。あわせて弱いシーンを加えた。MPFB が付けるサブサーフモディファイアは glTF 書き出しで適用されないため外し、書き出される生のカード形状そのものを処理する。
-- 肌：素の材質（粗さ0.7一様・表面下散乱なし）が平らに見えたため、表面下散乱（重み0.35）と粗さのむらを加えた。粗さのむらは画像（1024²、UV空間、低周波のむら＋細粒、中心0.55、glTF の規約どおり緑チャンネルに粗さ・青チャンネルは0）に焼く方式で、GLB に粗さマップとして書き出される。爪だけは散乱なしの光沢寄りにした。
-- 書き出しの注意：髪・肌ともバンプノードは使わない。拡散画像をバンプに流すと glTF 書き出し側がその画像をそのまま normalTexture に流用し、書き出した GLB の陰影が壊れる（黒く鏡面化する）ためである。また、粗さ画像の色空間（Non-Color）は画素を入れる前に設定すること。後から変えると画素バッファが破棄され、粗さ0（鏡面）の肌で書き出される。
-- ポーズ：パラメータに `pose`（`natural`＝既定 / `apose`）を追加した。`natural` では、MPFB の硬い A ポーズを変形場で自然な立ち姿に整える。変形場は `human_pose.py`（純 numpy）に切り出し、重心移動・肩落とし・腕の2段回転・肘の緩み・掌の回内・脇の皮膜の折り込みを持ち、頭部（首より上）には重みゼロで効かない。腕の軸と重心は体の実測（PCA）から取るため、体型パラメータが変わっても追随する。適用前に評価済み形状を焼く（MPFB のシェイプキーは Basis 頂点の編集に追随しないため）。身長は基準身長（1.667m）への正規化で吸収する。
-- 画面（`human.html`）にポーズ選択を追加した。
-- テストを追加・拡張：`test_figure_human.py` に `pose` の検証（既定値・受理・拒否）、`human_pose.py` の数値テスト（回転行列の正しさ、指先が内側かつ下方へ動くこと、頭部が不変なこと、入力を書き換えないこと）、E2E に「自然ポーズでは体の横幅が A ポーズより狭くなる」確認を追加した。
+版の仕組みを新設した最初の正式版。VERSION・pyproject.toml・package.json・この CHANGELOG の見出し・Release の版番号を 1.0.0 で一致させる。内容は継続バグ探索（Issue #7、2026-12-06 06:20 / 07:20）の指摘への修正。
+
+- figure_human: MACRO_RANGES に caucasian / african / asian を追加し、DEFAULTS と一致させた。3値の合計が1を超える指定は 400 で拒否する。BLENDER_BIN が無効な場合は探索を打ち切らず次の候補へ進む。Blender の HUMAN_OK 行が壊れている場合は HumanFigureError で返す。timeout が正でない場合は拒否する。mpfb_data_present は Blender の版を固定せず、どの版の設定ディレクトリでも資産を探す。
+- blender_human_build: Blender 外でも import できるようにし、スクリプト自身の入力検証（hair の値・数値の範囲と有限性・引数の不足）を追加した。顔ターゲットが1つも無い場合は無言で成功させずエラーにし、一部欠落は FACE_TARGETS_MISSING として出す。肌アセットは固定をやめ、性別・年齢帯・人種ミックスに合う MPFB の肌を選び、名前を生成情報の `skin` で返す（該当アセットが無い場合は従来の young_caucasian_female へフォールバック）。生成物の高さが不正な場合はエラーにする。ヘルパー頂点グループは最初の一致を使う。
+- figure_base: segments に小数を渡すと黙って切り捨てていたのを、エラーに変えた（figure_loft と方針を統一）。build_base_body の全身生成の二重実行をやめた。measure_body の鼻先は、測れなかった場合に 0.0 ではなく None を返す。
+- figure_loft: string / cells 形式のマスクも、グリッド構築前に幅の上限で拒否する（span 形式と統一）。cells 形式で 1.0 のような float を受理していたのを拒否する。平滑化の重み変数の二重管理と、使われていない covered 配列を削除した。
+- mesh_core: 不正な点（数値でない・None・要素不足）は素の例外ではなく GeometryError で返す。耳切りの内部判定を厳密な内部だけにし、対角線上に頂点が乗る輪郭で耳が棄却されないようにした。
+- visual_hull: 未知のビューキーを無言で受理していたのを拒否する。未使用の import を削除した。
+- shape_format: from_fashion_shape の depth を _num で検証する（None・文字列・非有限・0以下は ShapeError）。境界が閉じ辺を含まないことを docstring と docs に明記した（従来の「輪郭全体」という説明を訂正）。verify_wearing の validate_shape 二重実行をやめ、衣服/人物のペアが無い文書は ok にしない（対象ゼロと貫通なしを区別する）。
+- server: 静的配信を画面の HTML だけに制限した（ソース・テスト・設定ファイルは 404）。未知の POST 経路は HTML ではなく JSON の 404 を返す。/api/mesh で unit を検証する（mm 以外は 400）。400 応答の重複ブロックを _send_error_json に統一した。
+- 画面: figure.html の GLB 投影をアクセサ0決め打ちから、base.html / human.html と同じプリミティブ走査に変えた。figure.html / four-view.html は X-Silhouette-Scores が無い場合も成功を失敗と表示しない。figure.html の送信パラメータを API 既定（row_step=1、segments=24）に合わせた。base.html から face_width / jaw_ratio を、human.html から人種ミックス・cupsize・firmness を送れるようにした。index.html の「現在の範囲」の説明を実装（縫合関係の表現と着装検証は実装済み、布形状シミュレーションは未実装）に合わせた。
+- 拡張（atelier_extension）: OBJ / GLB 保存の書き込み例外を捕捉して理由を表示する。ダイアログ生成（load_core）失敗も警告で出す。preset_points の未知の形は長方形に化けずエラーにする。install.ps1 はステージング経由にし、拡張が使わない visual_hull.py を運ぶのをやめた（test_extension.py の設置試験も同じ形に合わせた）。
+- 文書: docs/shape-format.md のサンプル JSON が検証を通るよう back パネルと back.left 境界を足した。README の冒頭と検証節を現状（4経路・実在の試験ファイル）に合わせた。2026-12-01 節の test_figure_loft.py の件数を現物に合わせて訂正した（11件→12件）。
+- 試験を追加: test_mesh_core.py / test_visual_hull.py（README が指していたが実在しなかった2件を新設）、test_regressions.py（上記の回帰試験）、test_server_routes.py（静的配信・未知経路・unit）、test_extension.py に拡張の回帰試験3件、test_figure_human.py に肌アセット選択の E2E。
+
 
 ## 2026-12-04（素体生成工程）
 
@@ -35,7 +43,7 @@
 - サーバーに `POST /api/figure` を追加：マスクJSONからGLB/OBJを返し、`X-Silhouette-Scores` に正面IoUを返す。不正なマスクは400。
 - 画面に「1枚の画像からフィギュア」（`figure.html`）を追加：ブラウザーでシルエットを抽出し、奥行き比を指定して生成、正面投影プレビューとIoUを表示する。トップ画面からリンク。
 - 正直な限界を明記：奥行きと背面は楕円断面の仮定による推定であり、実物の背面・奥行きの復元ではない。IoUは正面のみを測る。
-- テストを追加：`test_figure_loft.py` 11件（閉メッシュ・体積・外形・IoU・複数区間・奥行き比・マスク形式・不正入力・エンドポイント）。
+- テストを追加：`test_figure_loft.py` 12件（閉メッシュ・体積・外形・IoU・複数区間・奥行き比・マスク形式・不正入力・エンドポイント）。
 
 ## 2026-12-01
 

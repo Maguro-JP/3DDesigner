@@ -1,6 +1,8 @@
 # 3DDesigner
 
-2D形状データを3Dメッシュに変換する独立ツールです。今できるのは単一輪郭から閉じた三角形メッシュを生成し、OBJ/GLBに書き出すことです。ブラウザー画面からFashionDesignerの形状JSONを直接読み込めます。
+2D形状データを3Dメッシュに変換する独立ツールです。単一輪郭の押し出し（OBJ/GLB書き出し）に加え、4方向シルエットからの視覚殻、1枚の画像からのフィギュア生成、人体モデル（MPFB）からのフィギュア生成、実寸パラメータからの素体生成の4経路と、共通形状形式による着装検証ができます。ブラウザー画面からFashionDesignerの形状JSONを直接読み込めます。
+
+現在の版は **1.0.0** です（`VERSION`、`pyproject.toml`、`package.json`、CHANGELOG の見出し、Release の版番号を一致させています）。
 
 ## 起動方法
 
@@ -28,7 +30,7 @@ python server.py
 {"points":[[0,0],[100,0],[100,200],[0,200]],"depth":20,"unit":"mm"}
 ```
 
-レスポンスはOBJ/GLBのファイルです。不正輪郭、面積ゼロ、自己交差、0以下の厚みは拒否します。サーバーはlocalhostのみで待ち受けます。
+レスポンスはOBJ/GLBのファイルです。不正輪郭、面積ゼロ、自己交差、0以下の厚みは拒否します。`unit` は `mm` のみ受理します（省略時は mm）。サーバーはlocalhostのみで待ち受け、静的配信は画面のHTMLファイルだけに限ります（ソースやテストは配信しません）。
 
 4面のJSONマスクを `POST /api/visual-hull` に送るとGLBを返し、`X-Silhouette-Scores` に4方向のIoUを返します。初期解像度は幅32×高さ64×奥行32です。マスクを投影し直した結果が元マスクと一致しない場合、100%未満の値をそのまま返します。
 
@@ -43,10 +45,10 @@ python server.py
 パラメータJSONを `POST /api/human-figure` に送ると、人体モデル（MPFB）から生成したフィギュアのGLBを返し、`X-Figure-Info` に生成元・身長・パーツ名を返します。
 
 ```json
-{"gender":1.0,"age":0.52,"muscle":0.52,"weight":0.42,"height":0.55,"proportions":0.5,"hair":"long","pose":"natural"}
+{"gender":1.0,"age":0.52,"muscle":0.52,"weight":0.42,"height":0.55,"proportions":0.5,"caucasian":1.0,"african":0.0,"asian":0.0,"cupsize":0.55,"firmness":0.55,"hair":"long"}
 ```
 
-パラメータは各0〜1（gender は0=男性・1=女性）、`hair` は `long` / `bob` / `short` / `none`、`pose` は `natural`（自然な立ち姿、既定）/ `apose`（モデルの A ポーズのまま）です。生成には Blender をヘッドレスで起動するため数十秒かかります。
+パラメータは各0〜1（gender は0=男性・1=女性）で、人種ミックスの3値（caucasian / african / asian）の合計は1以下に限ります。`hair` は `long` / `bob` / `short` / `none` です。肌は、性別・年齢帯・一番大きい人種ミックスに合う MPFB の肌アセットを選び、使ったアセット名を `X-Figure-Info` の `skin` で返します（年齢帯は age の粗い3区分で、厳密な年齢対応ではありません）。生成には Blender をヘッドレスで起動するため数十秒かかります。
 
 パラメータJSONを `POST /api/base-body` に送ると、3DDesigner 自身の工程（`figure_base.py`）で生成した女の子の素体のGLBを返し、`X-Figure-Info` に使ったパラメータと生成メッシュの実測寸法を返します。Blender は不要で、生成は一瞬です。
 
@@ -69,8 +71,6 @@ python server.py
 **こちらは推定ではありません。** ロフトが1枚の画像から奥行きと背面を仮定で作るのに対し、こちらは人体モデルの実形状をそのまま使うため、正面・側面・背面のすべてがモデルの形状です（画像からの復元でもありません）。衣装は付きません。体の素体フィギュアです。
 
 書き出し前に、MakeHuman のヘルパー形状（スカート/髪のヘルパー、関節キューブ）を除去します。ヘルパーは通常 MASK モディファイアで隠れているだけですが、glTF 書き出しではそのモディファイアが効かず、除去しないと脚がスカート状に融合した形状で書き出されます。除去手順は MPFB 公式の delete-helpers と同じです。
-
-あわせて、生成したモデルには3つの仕上げが入ります。髪は、カード状の髪型アセットの重なりが帯状の段差として陰影に出るため、カードを細分化し、生え際と毛先の輪郭を固定したまま全体を緩和して1つの流れに均します（あわせて弱いシーン）。肌は、粗さ0.7一様で平らに見える素の材質に、表面下散乱と、画像に焼いた粗さのむら（GLB の粗さマップとして書き出されます）を加えます。ポーズは、モデルの硬い A ポーズを、評価済み形状を焼いてから変形場（`human_pose.py`、重心移動・肩落とし・腕の下げ・肘の緩み・掌の返し・脇の折り込み。頭部には効きません）で自然な立ち姿に整えます。`pose` に `apose` を指定するとモデルのポーズのまま書き出します。
 
 動かすには Blender（`BLENDER_BIN`、または `~/workspace/blender/blender-*/`、または PATH 上の `blender`）と MPFB アドオン＋システムアセットが必要です。無い環境では、その旨をエラーで返します。
 
@@ -99,13 +99,10 @@ python server.py
 ## 検証
 
 ```bash
-python -m unittest -v test_mesh_core.py
-python -m unittest -v test_visual_hull.py
-python -m unittest -v test_shape_format.py
-python -m unittest -v test_server_wearing.py
-python -m unittest -v test_figure_loft.py
-python -m unittest -v test_figure_base.py
+python -m unittest discover -v
 ```
+
+試験ファイルは test_mesh_core.py / test_visual_hull.py / test_shape_format.py / test_server_wearing.py / test_server_routes.py / test_figure_loft.py / test_figure_base.py / test_figure_human.py / test_extension.py / test_regressions.py です（test_extension.py の Qt 試験は PySide6 のある環境でのみ動き、無い環境では skip されます）。
 
 凹形状の三角化と面積、閉メッシュ、外向き体積、OBJ面、GLB header/chunk、無効輪郭を検証します。Blender等での見た目と人物への着装は別途確認が必要です。
 

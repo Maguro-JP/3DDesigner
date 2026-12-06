@@ -6,7 +6,7 @@
 </style>
 <header><strong>3DDesigner — 人体からフィギュア</strong></header>
 <main>
-<section class="card"><h1>人体モデル（MPFB）からフィギュアを生成</h1><p>画像から推定するのではなく、人体モデルそのものから体を生成します。正面・側面・背面のすべてがモデルの形状です。性別・年齢・筋肉・体重・身長・体型と髪型、ポーズを選んで生成してください。髪はカードの段差を均して1つの流れにし、肌には表面下の透けと粗さのむらを付け、ポーズは既定で自然な立ち姿に整えます。生成にはこのマシンの Blender と MPFB を使うため、数十秒かかります。</p>
+<section class="card"><h1>人体モデル（MPFB）からフィギュアを生成</h1><p>画像から推定するのではなく、人体モデルそのものから体を生成します。正面・側面・背面のすべてがモデルの形状です。性別・年齢・筋肉・体重・身長・体型と髪型を選んで生成してください。生成にはこのマシンの Blender と MPFB を使うため、数十秒かかります。</p>
 <div class="views">
 <div class="view"><b>体のパラメータ</b>
 <label>性別（左=男性 / 右=女性） <span id="genderv">1.00</span><input id="gender" type="range" min="0" max="1" step="0.01" value="1"></label>
@@ -15,8 +15,13 @@
 <label>体重 <span id="weightv">0.42</span><input id="weight" type="range" min="0" max="1" step="0.01" value="0.42"></label>
 <label>身長 <span id="heightv">0.55</span><input id="height" type="range" min="0" max="1" step="0.01" value="0.55"></label>
 <label>体型（プロポーション） <span id="proportionsv">0.50</span><input id="proportions" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+<label>人種ミックス: 白人系 <span id="caucasianv">1.00</span><input id="caucasian" type="range" min="0" max="1" step="0.01" value="1"></label>
+<label>人種ミックス: 黒人系 <span id="africanv">0.00</span><input id="african" type="range" min="0" max="1" step="0.01" value="0"></label>
+<label>人種ミックス: アジア系 <span id="asianv">0.00</span><input id="asian" type="range" min="0" max="1" step="0.01" value="0"></label>
+<small>人種ミックスの3値の合計は1以下にしてください（合計が1を超えるとサーバーが400で拒否します）。肌の色は一番大きい人種・年齢帯・性別に合う MPFB の肌アセットを選びます。</small>
+<label>バストサイズ <span id="cupsizev">0.55</span><input id="cupsize" type="range" min="0" max="1" step="0.01" value="0.55"></label>
+<label>バストの張り <span id="firmnessv">0.55</span><input id="firmness" type="range" min="0" max="1" step="0.01" value="0.55"></label>
 <label>髪型 <select id="hair"><option value="long">ロング</option><option value="bob">ボブ</option><option value="short">ショート</option><option value="none">なし</option></select></label>
-<label>ポーズ <select id="pose"><option value="natural">自然な立ち姿</option><option value="apose">Aポーズ（モデル既定）</option></select></label>
 <button id="gen">人体フィギュアGLBを生成</button><div id="status" role="status" aria-live="polite">パラメータを決めて生成してください。</div>
 </div>
 <div class="view"><b>生成メッシュの正面投影</b><canvas id="pproj" width="256" height="512"></canvas><small>生成後にGLBの頂点を正面から描きます</small></div>
@@ -27,7 +32,7 @@
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-for(const k of ['gender','age','muscle','weight','height','proportions']){
+for(const k of ['gender','age','muscle','weight','height','proportions','caucasian','african','asian','cupsize','firmness']){
   $(k).addEventListener('input',()=>{$(k+'v').textContent=(+$(k).value).toFixed(2)});
 }
 function drawProjection(glbBytes){
@@ -49,7 +54,7 @@ function drawProjection(glbBytes){
 $('gen').onclick=async()=>{
   const b=$('gen');b.disabled=true;$('status').textContent='人体フィギュアを生成しています…（数十秒かかります）';
   try{
-    const body={};for(const k of ['gender','age','muscle','weight','height','proportions'])body[k]=+$(k).value;body.hair=$('hair').value;body.pose=$('pose').value;
+    const body={};for(const k of ['gender','age','muscle','weight','height','proportions','caucasian','african','asian','cupsize','firmness'])body[k]=+$(k).value;body.hair=$('hair').value;
     const r=await fetch('/api/human-figure',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     if(!r.ok){const e=await r.json().catch(()=>({error:'generation failed'}));throw Error(e.error||'generation failed')}
     const info=JSON.parse(r.headers.get('X-Figure-Info')||'{}'),blob=await r.blob();
