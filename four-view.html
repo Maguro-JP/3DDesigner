@@ -15,9 +15,9 @@
 </div>
 <label>背景色の許容差 <span id="tv">45</span><input id="threshold" type="range" min="10" max="120" value="45"></label>
 <button id="build" disabled>4面の一致率を採点してGLB生成</button><div id="status" role="status" aria-live="polite">4方向の画像を選択してください。</div>
-<p class="warning"><b>制約:</b> これは4面のシルエット制約から得られる視覚殻です。隠れた形状・材質・髪や衣服の細部は復元しません。各面100%の一致は、入力4面に矛盾がない場合に限ります。1枚絵だけから残り3面を正確に復元することはできません。</p>
+<p class="warning"><b>制約:</b> これは4面のシルエット制約から得られる視覚殻です。隠れた形状・材質・髪や衣服の細部は復元しません。採点は縮小した格子上で行います。格子上の100%は元画像の解像度での一致を保証しません。1枚絵だけから残り3面を正確に復元することはできません。</p>
 </section>
-<section class="card"><h2>入力と計測の条件</h2><ul><li>画像は正投影に近い正面・背面・左右側面にそろえる</li><li>4画像の高さ・中心・縮尺をそろえる。入力枠内での自動切り抜きは行わない</li><li>IoUは出力メッシュを各方向へ投影し、入力シルエットと比較して計算</li><li>初期解像度は32×64×32ボクセル。100%未満は方向別に数値表示</li></ul></section>
+<section class="card"><h2>入力と計測の条件</h2><ul><li>画像は正投影に近い正面・背面・左右側面にそろえる</li><li>4画像の高さ・中心・縮尺をそろえる。入力枠内での自動切り抜きは行わない</li><li>IoUは視覚殻のボクセルを投影し、32×64に縮小した各面のシルエットと比較して計算</li><li>初期解像度は32×64×32ボクセル。100%未満は方向別に数値表示</li></ul></section>
 </main>
 <script>
 'use strict';
@@ -83,8 +83,8 @@ $('build').onclick=async()=>{
   setTimeout(()=>URL.revokeObjectURL(url),1500);
   const lines=names.map(n=>`${n}: ${scores[n]!=null?(scores[n]*100).toFixed(2)+'%':'不明'}`);
   const summary=names.some(n=>scores[n]==null)?'4面すべては採点できませんでした。':
-   names.every(n=>scores[n]===1)?'全方向100%一致':'100%未達です。入力画像の投影・縮尺を確認してください';
-  $('status').textContent='GLBを出力しました。4面シルエットIoU:\n'+lines.join('\n')+'\n'+summary;
+   names.every(n=>scores[n]===1)?'32×64の採点格子では4面とも100%。元画像の解像度では未検証です。':'100%未達です。入力画像の投影・縮尺を確認してください';
+  $('status').textContent='GLBを出力しました。4面シルエットIoU（32×64の格子）:\n'+lines.join('\n')+'\n'+summary;
  }catch(e){
   $('status').textContent='生成失敗: '+e.message;
  }finally{

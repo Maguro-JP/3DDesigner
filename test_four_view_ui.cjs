@@ -94,7 +94,8 @@ test('only four explicit perfect scores can display a perfect match', async () =
       assert.match(message, /採点できません/);
       assert.doesNotMatch(message, /全方向100%一致/);
     } else {
-      assert.match(message, /全方向100%一致/);
+      assert.match(message, /32×64の採点格子では4面とも100%/);
+      assert.match(message, /元画像の解像度では未検証/);
     }
   }
 });

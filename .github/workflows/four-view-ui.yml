@@ -4,6 +4,9 @@ on:
     paths:
       - four-view.html
       - test_four_view_ui.cjs
+      - test_visual_hull_original_pixels.py
+      - visual_hull.py
+      - server.py
       - .github/workflows/four-view-ui.yml
 
 permissions:
