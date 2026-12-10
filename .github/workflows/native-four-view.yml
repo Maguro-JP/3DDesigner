@@ -1,0 +1,22 @@
+name: Native four-view projection
+on:
+  push:
+    paths:
+      - visual_hull.py
+      - server.py
+      - test_visual_hull_native_pixels.py
+      - .github/workflows/native-four-view.yml
+permissions:
+  contents: read
+concurrency:
+  group: native-four-view-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python -m unittest discover -v
