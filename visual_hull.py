@@ -12,8 +12,8 @@ class VisualHullError(ValueError):
 VIEWS = ("front", "back", "left", "right")
 
 
-def _validate_views(views, resolution):
-    if not isinstance(resolution, int) or isinstance(resolution, bool) or not 8 <= resolution <= 40:
+def _validate_views(views, resolution, *, native=False):
+    if not native and (not isinstance(resolution, int) or isinstance(resolution, bool) or not 8 <= resolution <= 40):
         raise VisualHullError("resolution must be an integer from 8 to 40")
     width, height = resolution, resolution * 2
     if not isinstance(views, dict) or set(VIEWS) - views.keys():
@@ -132,3 +132,89 @@ def build_visual_hull(views, resolution=32):
                         vertices.append((vx / resolution - 0.5, vy / resolution, vz / resolution - 0.5))
                     indices.extend((base, base+1, base+2, base, base+2, base+3))
     return {"glb": _glb(vertices, indices), "scores": scores, "occupied_voxels": sum(occ)}
+
+
+NATIVE_WIDTH = 128
+_NATIVE_QUAD_LIMIT = 120_000
+
+
+def _runs(bits):
+    """Half-open intervals of consecutive set bits, starting at x/z=0."""
+    while bits:
+        lo = (bits & -bits).bit_length() - 1
+        tail = bits >> lo
+        count = (tail ^ (tail + 1)).bit_length() - 1
+        yield lo, lo + count
+        bits ^= ((1 << count) - 1) << lo
+
+
+def build_native_visual_hull(views):
+    """Build a hull on the 128×256 input mask's own pixel grid.
+
+    A row is the Cartesian product of its compatible front/back columns
+    with its compatible side columns. Store only those column sets;
+    write adjacent runs as rectangles with the existing world frame.
+    No downsampling or smoothing is applied.
+    """
+    masks, w, h = _validate_views(views, NATIVE_WIDTH, native=True)
+
+    def bits(mask):
+        return int("".join("1" if v else "0" for v in reversed(mask)), 2)
+
+    rows = []
+    projection = dict.fromkeys(VIEWS, 0)
+    required = dict.fromkeys(VIEWS, 0)
+    volume = 0
+    for f, b, l, r in zip(*(masks[name] for name in VIEWS)):
+        full = (bits(f), bits(b[::-1]), bits(l), bits(r[::-1]))
+        for name, value in zip(VIEWS, full):
+            required[name] += value.bit_count()
+        x, z = full[0] & full[1], full[2] & full[3]
+        if not x or not z:
+            x = z = 0
+        rows.append((x, z))
+        nx, nz = x.bit_count(), z.bit_count()
+        volume += nx * nz
+        projection["front"] += nx
+        projection["back"] += nx
+        projection["left"] += nz
+        projection["right"] += nz
+
+    vertices, indices = [], []
+    quads = 0
+
+    def emit(pts):
+        nonlocal quads
+        if quads >= _NATIVE_QUAD_LIMIT:
+            raise VisualHullError("native hull has too many surface rectangles; simplify the input masks")
+        quads += 1
+        base = len(vertices)
+        vertices.extend((x/w - 0.5, y/w, z/w - 0.5) for x, y, z in pts)
+        indices.extend((base, base+1, base+2, base, base+2, base+3))
+
+    rows = [(0, 0), *rows, (0, 0)]
+    for i, (x, z) in enumerate(rows[1:-1], 1):
+        if not x:
+            continue
+        lo, hi = h - i, h - i + 1
+        xr, zr = tuple(_runs(x)), tuple(_runs(z))
+        # Side walls. Each interval produces exactly two outward faces.
+        for x0, x1 in xr:
+            for z0, z1 in zr:
+                emit(((x0,lo,z0),(x0,lo,z1),(x0,hi,z1),(x0,hi,z0)))
+                emit(((x1,lo,z0),(x1,hi,z0),(x1,hi,z1),(x1,lo,z1)))
+                emit(((x0,lo,z0),(x0,hi,z0),(x1,hi,z0),(x1,lo,z0)))
+                emit(((x0,lo,z1),(x1,lo,z1),(x1,hi,z1),(x0,hi,z1)))
+        for k, y_face in ((i-1, hi), (i+1, lo)):
+            other_x, other_z = rows[k]
+            # Cartesian set difference, disjoint in X.
+            for x_set, z_set in ((x & ~other_x, z), (x & other_x, z & ~other_z)):
+                for x0, x1 in _runs(x_set):
+                    for z0, z1 in _runs(z_set):
+                        p = ((x0,y_face,z0),(x0,y_face,z1),(x1,y_face,z1),(x1,y_face,z0))
+                        emit(p if k < i else p[::-1])
+    # Visual-hull projection is a subset of each view: extra pixels=0.
+    # Keep comparison exact; the compatibility of one direction cannot
+    # hide disagreement in the opposite view.
+    scores = {name: projection[name] / required[name] for name in VIEWS}
+    return {"glb": _glb(vertices, indices), "scores": scores, "occupied_voxels": volume}
