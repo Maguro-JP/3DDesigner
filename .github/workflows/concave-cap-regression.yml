@@ -1,0 +1,25 @@
+name: Concave cap regression
+on:
+  push:
+    branches: [dot/concave-export-cap-winding]
+    paths:
+      - mesh_core.py
+      - test_mesh_core.py
+      - .github/workflows/concave-cap-regression.yml
+permissions:
+  contents: read
+concurrency:
+  group: concave-cap-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python -m unittest discover -v
