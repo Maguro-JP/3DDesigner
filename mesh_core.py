@@ -106,14 +106,11 @@ def triangulate(values: Iterable[Sequence[float]]) -> tuple[list[Point], list[Tr
     eps = 1e-9
 
     def in_triangle(p: Point, a: Point, b: Point, c: Point) -> bool:
-        # Strictly inside only. A vertex lying exactly ON an ear edge or
-        # diagonal (common in orthogonal outlines, e.g. an L-shape whose
-        # reflex vertex sits on the diagonal) must not veto the ear: the
-        # vertex stays on the boundary of the remaining polygon.
-        c1, c2, c3 = _orientation(a, b, p), _orientation(b, c, p), _orientation(c, a, p)
-        return (c1 > eps and c2 > eps and c3 > eps) or (
-            c1 < -eps and c2 < -eps and c3 < -eps
-        )
+        # A remaining vertex on the proposed ear diagonal blocks clipping:
+        # skipping it can leave an inverted or zero-area triangle in the cap.
+        return all(winding * side >= -eps for side in (
+            _orientation(a, b, p), _orientation(b, c, p), _orientation(c, a, p)
+        ))
 
     guard = 0
     while len(remaining) > 3 and guard < len(points) * len(points):
@@ -140,6 +137,8 @@ def triangulate(values: Iterable[Sequence[float]]) -> tuple[list[Point], list[Tr
             raise GeometryError("Could not triangulate outline; simplify or repair its vertices")
     if len(remaining) != 3:
         raise GeometryError("Could not triangulate outline")
+    if winding * _orientation(*(points[i] for i in remaining)) <= eps:
+        raise GeometryError("Could not triangulate outline; degenerate final triangle")
     triangles.append(tuple(remaining))  # type: ignore[arg-type]
     return points, triangles
 
