@@ -99,6 +99,24 @@ class ConversionTest(unittest.TestCase):
         self.assertEqual(doc["panels"][0]["outline"][2], [100.0, 200.0])
         self.assertEqual(sf.boundary_length(doc["panels"][0], doc["boundaries"][0]), 400.0)
 
+    def test_fashion_file_extrusion_depth_survives_common_format(self):
+        fashion = {"schema": "fashiondesigner.shape.v2", "unit": "mm",
+                   "points": rect(0, 0, 100, 200), "depth": 73.25}
+        panel = sf.from_fashion_shape(fashion)["panels"][0]
+        xyz, _ = sf.panel_mesh(panel)
+        self.assertEqual(panel["depth"], 73.25)
+        self.assertEqual(max(v[2] for v in xyz) - min(v[2] for v in xyz), 73.25)
+        self.assertEqual(sf.from_fashion_shape(fashion, depth=17)["panels"][0]["depth"], 17)
+        del fashion["depth"]
+        self.assertEqual(sf.from_fashion_shape(fashion)["panels"][0]["depth"], 10)
+
+    def test_fashion_file_rejects_invalid_extrusion_depth(self):
+        fashion = {"schema": "fashiondesigner.shape.v2", "unit": "mm",
+                   "points": rect(0, 0, 100, 200)}
+        for value in (None, True, "73.25", float("inf"), 0, -3):
+            with self.subTest(value=value), self.assertRaises(sf.ShapeError):
+                sf.from_fashion_shape({**fashion, "depth": value})
+
     def test_from_fashion_shape_rejects_other_schema(self):
         with self.assertRaises(sf.ShapeError):
             sf.from_fashion_shape({"schema": "other", "unit": "mm",
