@@ -4,7 +4,7 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from mesh_core import GeometryError, export_glb, export_obj
-from visual_hull import build_visual_hull
+from visual_hull import build_native_visual_hull, build_visual_hull
 from shape_format import ShapeError, verify_wearing
 from figure_loft import FigureError, build_figure
 from figure_human import HumanFigureError, build_human_figure
@@ -198,7 +198,15 @@ class Handler(SimpleHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("request body must be a JSON object")
-            result = build_visual_hull(data.get("views"), data.get("resolution", 32))
+            precision = data.get("precision", "grid")
+            if precision == "native":
+                if "resolution" in data:
+                    raise ValueError("native precision uses 128×256 masks; omit resolution")
+                result = build_native_visual_hull(data.get("views"))
+            elif precision == "grid":
+                result = build_visual_hull(data.get("views"), data.get("resolution", 32))
+            else:
+                raise ValueError("precision must be grid or native")
             payload = result["glb"]
             self.send_response(200)
             self.send_header("Content-Type", "model/gltf-binary")
