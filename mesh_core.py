@@ -181,16 +181,20 @@ def export_obj(values: Iterable[Sequence[float]], depth: float) -> str:
     return "\n".join(lines) + "\n"
 
 
-def export_glb(values: Iterable[Sequence[float]], depth: float) -> bytes:
-    """Write a standards-shaped glTF 2.0 binary (GLB) with one indexed mesh."""
+def export_glb(values: Iterable[Sequence[float]], depth: float, *, input_unit: str = "m") -> bytes:
+    """Write a glTF 2.0 GLB in meters; direct callers default to meters."""
+    if input_unit not in ("m", "mm"):
+        raise GeometryError('GLB input unit must be "m" or "mm"')
+    divisor = 1000.0 if input_unit == "mm" else 1.0
     vertices, faces = extruded_mesh(values, depth)
-    positions = [component for vertex in vertices for component in vertex]
     indices = [index for face in faces for index in face]
 
     binary = bytearray()
     position_offset = len(binary)
-    for value in positions:
-        binary.extend(struct.pack("<f", value))
+    for x, y, z in vertices:
+        binary.extend(struct.pack("<fff", x / divisor, y / divisor, z / divisor))
+    # Bounds describe the exact float32 positions stored in the binary buffer.
+    xs, ys, zs = zip(*struct.iter_unpack("<fff", binary))
     while len(binary) % 4:
         binary.append(0)
     index_offset = len(binary)
@@ -199,9 +203,6 @@ def export_glb(values: Iterable[Sequence[float]], depth: float) -> bytes:
     while len(binary) % 4:
         binary.append(0)
 
-    xs = [vertex[0] for vertex in vertices]
-    ys = [vertex[1] for vertex in vertices]
-    zs = [vertex[2] for vertex in vertices]
     document = {
         "asset": {"version": "2.0", "generator": "3DDesigner mesh core"},
         "scene": 0,
