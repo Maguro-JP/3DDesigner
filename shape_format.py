@@ -440,30 +440,19 @@ def _min_distance_to_mesh(p: Vec3, vertices, faces) -> float:
     )
 
 
-def _point_in_mesh(p: Vec3, vertices, faces) -> bool:
-    """Parity ray cast along +x against a closed triangle mesh."""
-    direction = (1.0, 0.0, 0.0)
-    hits = 0
-    for a, b, c in faces:
-        v0, v1, v2 = vertices[a], vertices[b], vertices[c]
-        e1, e2 = _sub(v1, v0), _sub(v2, v0)
-        h = _cross(direction, e2)
-        det = _dot(e1, h)
-        if abs(det) < 1e-12:
-            continue
-        inv = 1.0 / det
-        s = _sub(p, v0)
-        u = inv * _dot(s, h)
-        if u < -1e-9 or u > 1.0 + 1e-9:
-            continue
-        q = _cross(s, e1)
-        v = inv * _dot(direction, q)
-        if v < -1e-9 or u + v > 1.0 + 1e-9:
-            continue
-        t = inv * _dot(e2, q)
-        if t > 1e-9:
-            hits += 1
-    return hits % 2 == 1
+def _point_in_panel(p: Vec3, outline, z_min: float, z_max: float) -> bool:
+    """Test the extrusion directly; triangulation's shared edges are irrelevant."""
+    x, y, z = p
+    if not z_min < z < z_max:
+        return False
+    y = -y  # mesh Y up; outline Y down
+    inside = False
+    ax, ay = outline[-1]
+    for bx, by in outline:
+        if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+            inside = not inside
+        ax, ay = bx, by
+    return inside
 
 
 def _segment_distance(p: Vec3, a: Vec3, b: Vec3) -> float:
@@ -531,6 +520,10 @@ def verify_wearing(doc, *, seam_tolerance_mm: float = 1.0) -> dict:
                             (va[2] + vb[2] + vc[2]) / 3))
         for bid in body_ids:
             bverts, bfaces = meshes[bid]
+            body = panels[bid]
+            outline = _placed_outline(body)
+            z_min = float((body.get("placement") or {}).get("z", 0))
+            z_max = z_min + float(body["depth"])
             inside = 0
             min_clearance = math.inf
             for p in samples:
@@ -538,7 +531,7 @@ def verify_wearing(doc, *, seam_tolerance_mm: float = 1.0) -> dict:
                 if d <= 1e-9:
                     min_clearance = min(min_clearance, 0.0)
                     continue
-                if _point_in_mesh(p, bverts, bfaces):
+                if _point_in_panel(p, outline, z_min, z_max):
                     inside += 1
                     min_clearance = min(min_clearance, -d)
                 else:
