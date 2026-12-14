@@ -1,0 +1,32 @@
+name: Four-view regression
+on:
+  pull_request:
+    paths:
+      - four-view.html
+      - test_four_view_ui.cjs
+      - test_visual_hull_original_pixels.py
+      - tools/verify_four_view_browser.py
+      - visual_hull.py
+      - server.py
+      - .github/workflows/four-view-ui.yml
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test_four_view_ui.cjs
+      - run: python -m unittest discover -v
+      - run: python -m pip install playwright==1.62.0 Pillow==13.0.0
+      - name: Verify real browser downloads and reprojects native masks
+        run: |
+          temp="$(mktemp -d)"
+          npm --prefix "$temp" install --ignore-scripts --no-audit --no-fund @sparticuz/chromium@140.0.0
+          path="$(cd "$temp" && node --input-type=module -e 'import c from "@sparticuz/chromium"; console.log(await c.executablePath())')"
+          CHROMIUM_PATH="$path" python -m unittest tools.verify_four_view_browser -v
