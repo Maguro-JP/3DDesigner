@@ -1,0 +1,42 @@
+name: Isolated contour Chromium verification
+on:
+  push:
+    branches: [dot-ci/contour-race-29]
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - run: |
+          python -m pip install playwright==1.58.2 numpy
+          python -m playwright install --with-deps chromium
+      - run: |
+          set -euo pipefail
+          BASE=e39293b50aa0285e589a7ad8287ae1c3aa881aea
+          CANDIDATE=7583231415bdc269d57490568f0a98c6a3fde529
+          git show "$CANDIDATE:index.html" | cmp - index.html
+          for phase in baseline candidate; do
+            if [ "$phase" = baseline ]; then
+              git show "$BASE:index.html" > index.html
+              export CONTOUR_CANDIDATE=0
+            else
+              git show "$CANDIDATE:index.html" > index.html
+              export CONTOUR_CANDIDATE=1
+            fi
+            python server.py &
+            pid=$!
+            trap 'kill "$pid" 2>/dev/null || true' EXIT
+            for i in {1..25}; do
+              if curl -fsS http://127.0.0.1:8766/ >/dev/null; then break; fi
+              sleep .2
+            done
+            python test_contour_race_browser.py
+            kill "$pid"
+            wait "$pid" || true
+          done
