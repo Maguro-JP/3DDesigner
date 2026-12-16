@@ -1,0 +1,20 @@
+name: Outline depth browser
+on:
+  pull_request:
+    branches: [dot/fashion-shape-depth]
+    paths: [index.html, test_outline_depth_browser.py, .github/workflows/outline-depth-browser.yml]
+permissions:
+  contents: read
+jobs:
+  browser:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/outline-depth-fallback'
+    timeout-minutes: 6
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.52.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python test_outline_depth_browser.py
