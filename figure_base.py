@@ -404,14 +404,14 @@ def _loft_columns(columns, segments):
                 faces.append((a_base + j, b_base + k, a_base + k))
         for hi_, ring in enumerate(rings):
             if hi_ not in used_here:
-                add_cap(ring[0], y, top=True)
+                add_cap(ring[0], y, top=False)
         if i > 0:
             for ui, ring in enumerate(upper):
                 if ui not in used_upper:
-                    add_cap(ring[0], heights[i - 1], top=False)
+                    add_cap(ring[0], heights[i - 1], top=True)
         if i == len(rows) - 1:
             for ring in rings:
-                add_cap(ring[0], y, top=False)
+                add_cap(ring[0], y, top=True)
     return vertices, faces
 
 
