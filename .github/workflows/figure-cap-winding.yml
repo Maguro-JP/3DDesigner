@@ -1,0 +1,18 @@
+name: Figure cap winding
+on:
+  pull_request:
+    paths:
+      - 'figure_base.py'
+      - 'test_figure_cap_winding.py'
+      - '.github/workflows/figure-cap-winding.yml'
+permissions:
+  contents: read
+jobs:
+  cap-winding:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_figure_cap_winding
