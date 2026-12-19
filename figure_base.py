@@ -482,8 +482,9 @@ def _arm_mesh(params, ana, side, segments):
         a_base, b_base = rings[i], rings[i + 1]
         for j in range(segments):
             k = (j + 1) % segments
-            faces.append((a_base + j, b_base + j, b_base + k))
-            faces.append((a_base + j, b_base + k, a_base + k))
+            # u × v points along the arm axis; follow the ring before advancing.
+            faces.append((a_base + j, b_base + k, b_base + j))
+            faces.append((a_base + j, a_base + k, b_base + k))
     for ring_base, top in ((rings[0], True), (rings[-1], False)):
         centre = len(vertices)
         xs = [vertices[ring_base + j] for j in range(segments)]

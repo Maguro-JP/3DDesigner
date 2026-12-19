@@ -1,0 +1,22 @@
+name: Figure arm winding
+on:
+  pull_request:
+    paths:
+      - figure_base.py
+      - tests/test_figure_arm_winding.py
+      - .github/workflows/figure-arm-winding.yml
+permissions:
+  contents: read
+jobs:
+  winding:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_figure_arm_winding.py
