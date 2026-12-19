@@ -41,7 +41,7 @@
 
 ## 変換
 
-- `from_fashion_shape(data)`：FashionDesigner の `fashiondesigner.shape.v2`（単一輪郭）を garment パネル1枚の共通形式に変換します。境界は輪郭の最初の頂点から最後の頂点までで、閉じ辺（最後→最初）は含みません（`from` と `to` が同じ境界は仕様上作れないため）。
+- `from_fashion_shape(data)`：FashionDesigner の `fashiondesigner.shape.v2`（単一輪郭）を garment パネル1枚の共通形式に変換します。任意の `depth` (mm) を保持し、古いファイルでは 10 mm、呼び出し側が明示した `depth=` があればその値を使います。ブラウザーの押し出し画面は厚みを入力欄へ読み込み、手動で変更できます。境界は輪郭の最初の頂点から最後の頂点までで、閉じ辺（最後→最初）は含みません（`from` と `to` が同じ境界は仕様上作れないため）。
 - `parametric_body(measurements)`：計測値（身長・胸幅・胸の厚み・頭の半径・脚幅・脚の厚み）から、胴・頭・両脚のプリミティブな押し出しパネルでできた body を返します。人体モデルではありません。
 - `merge_documents(...)`：body 文書と garment 文書を1つにまとめます（id の重複は拒否）。
 

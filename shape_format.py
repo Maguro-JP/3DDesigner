@@ -230,12 +230,16 @@ def validate_shape(doc) -> dict:
 # converters
 # --------------------------------------------------------------------------
 
-def from_fashion_shape(data, *, panel_id: str = "garment", depth: float = 10.0,
+_MISSING_DEPTH = object()
+
+
+def from_fashion_shape(data, *, panel_id: str = "garment", depth=_MISSING_DEPTH,
                        placement: dict | None = None) -> dict:
     """Convert a FashionDesigner ``fashiondesigner.shape.v2`` document.
 
-    That format is a single outline (unit mm, points); it becomes one garment
-    panel whose single boundary ``<panel_id>.outline`` runs from the first
+    The shape is a single outline in mm. If present, depth in mm is used
+    unless the caller supplied an override. Legacy documents default to 10 mm.
+    It becomes one garment panel whose single boundary ``<panel_id>.outline`` runs from the first
     vertex to the last in outline order. The closing edge (last vertex back
     to the first) is not part of the boundary, because a boundary whose
     ``from`` equals its ``to`` is rejected by design.
@@ -253,7 +257,10 @@ def from_fashion_shape(data, *, panel_id: str = "garment", depth: float = 10.0,
             raise ShapeError("fashion shape points must be [x, y] pairs")
         outline.append([_num(point[0], "fashion shape point x"),
                         _num(point[1], "fashion shape point y")])
-    depth_value = _num(depth, "fashion shape depth")
+    file_depth = _num(data.get("depth", 10.0), "fashion shape file depth")
+    if file_depth <= 0:
+        raise ShapeError("fashion shape file depth must be positive")
+    depth_value = file_depth if depth is _MISSING_DEPTH else _num(depth, "fashion shape depth")
     if depth_value <= 0:
         raise ShapeError("fashion shape depth must be positive")
     panel = {

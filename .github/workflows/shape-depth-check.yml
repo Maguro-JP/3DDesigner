@@ -1,0 +1,21 @@
+name: Shape handoff checks
+on:
+  pull_request:
+    paths:
+      - studio.html
+      - index.html
+      - shape_format.py
+      - test_studio_shape_depth.py
+      - test_shape_format.py
+      - .github/workflows/shape-depth-check.yml
+permissions:
+  contents: read
+jobs:
+  shape-depth:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_shape_format
