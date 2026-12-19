@@ -86,7 +86,8 @@ class Handler(SimpleHTTPRequestHandler):
                 raise ValueError("depth must be a positive number")
             fmt = parse_qs(route.query).get("format", ["glb"])[0].lower()
             if fmt == "glb":
-                payload, mime, filename = export_glb(points, float(depth)), "model/gltf-binary", "outline-mesh.glb"
+                payload = export_glb(points, float(depth), input_unit="mm")
+                mime, filename = "model/gltf-binary", "outline-mesh.glb"
             elif fmt == "obj":
                 payload, mime, filename = export_obj(points, float(depth)).encode(), "model/obj", "outline-mesh.obj"
             else:

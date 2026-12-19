@@ -17,7 +17,7 @@
 - `triangulate(points)` は凹形状対応のear clippingで面を三角形に分割します。
 - `extruded_mesh(points, depth)` は上下のcapと側面を含む三角形meshを返します。
 - `export_obj(points, depth)` は頂点と三角形面を持つOBJ文字列を返します。
-- `export_glb(points, depth)` は外部バッファ不要の単一mesh GLBを返します。
+- `export_glb(points, depth)` は既定では輪郭と厚みをmで受け取ります。HTTP APIのmm入力では `input_unit="mm"` を明示し、GLBの座標をmに変換します。OBJ、押し出し処理自体、4面の視覚殻はこの換算の対象外です。
 
 既存StudioのOBJ処理を置き換える場合は、JavaScript側で形状JSONを保存し、ローカルPythonサーバーへ送るAPIを追加する必要があります。このコミットではコアの導入に範囲を絞っています。
 
