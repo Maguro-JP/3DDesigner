@@ -15,13 +15,13 @@
 </div>
 <label>背景色の許容差 <span id="tv">45</span><input id="threshold" type="range" min="10" max="120" value="45"></label>
 <button id="build" disabled>4面の一致率を採点してGLB生成</button><div id="status" role="status" aria-live="polite">4方向の画像を選択してください。</div>
-<p class="warning"><b>制約:</b> これは4面のシルエット制約から得られる視覚殻です。隠れた形状・材質・髪や衣服の細部は復元しません。各面100%の一致は、入力4面に矛盾がない場合に限ります。1枚絵だけから残り3面を正確に復元することはできません。</p>
+<p class="warning"><b>制約:</b> これは4面のシルエット制約から得られる視覚殻です。隠れた形状・材質・髪や衣服の細部は復元しません。採点は縮小した格子上で行います。格子上の100%は元画像の解像度での一致を保証しません。1枚絵だけから残り3面を正確に復元することはできません。</p>
 </section>
-<section class="card"><h2>入力と計測の条件</h2><ul><li>画像は正投影に近い正面・背面・左右側面にそろえる</li><li>4画像の高さ・中心・縮尺をそろえる。入力枠内での自動切り抜きは行わない</li><li>IoUは出力メッシュを各方向へ投影し、入力シルエットと比較して計算</li><li>初期解像度は32×64×32ボクセル。100%未満は方向別に数値表示</li></ul></section>
+<section class="card"><h2>入力と計測の条件</h2><ul><li>画像は正投影に近い正面・背面・左右側面にそろえる</li><li>4画像の高さ・中心・縮尺をそろえる。入力枠内での自動切り抜きは行わない</li><li>IoUは視覚殻のボクセルを投影し、32×64に縮小した各面のシルエットと比較して計算</li><li>初期解像度は32×64×32ボクセル。100%未満は方向別に数値表示</li></ul></section>
 </main>
 <script>
 'use strict';
-const names=['front','back','left','right'], masks={};
+const names=['front','back','left','right'], masks={}, reads={}, errors={};
 const $=id=>document.getElementById(id), W=128,H=256;
 function maskImage(image,threshold){
  const c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d',{willReadFrequently:true});
@@ -34,10 +34,62 @@ function maskImage(image,threshold){
  while(head<tail){const p=queue[head++],x=p%W,y=(p/W)|0;if(x)add(p-1);if(x<W-1)add(p+1);if(y)add(p-W);if(y<H-1)add(p+W)}
  const rows=[];for(let y=0;y<H;y++){let row='';for(let x=0;x<W;x++)row+=outside[y*W+x]?'0':'1';rows.push(row)}return rows;
 }
-async function readInput(name){const file=$(name).files[0];if(!file){delete masks[name];return}const url=URL.createObjectURL(file);try{const img=new Image();await new Promise((ok,no)=>{img.onload=ok;img.onerror=no;img.src=url});const rows=maskImage(img,+$('threshold').value);masks[name]=rows;const c=$('p'+name),g=c.getContext('2d'),im=g.createImageData(W,H);for(let y=0;y<H;y++)for(let x=0;x<W;x++){const v=rows[y][x]==='1'?26:246,i=(y*W+x)*4;im.data[i]=v;im.data[i+1]=v;im.data[i+2]=v;im.data[i+3]=255}g.putImageData(im,0,0)}finally{URL.revokeObjectURL(url)}update()}
-function update(){const count=names.filter(n=>masks[n]).length;$('build').disabled=count!==4;$('status').textContent=count===4?'4面を読み込みました。白が抽出対象、黒が背景です。GLB生成で投影IoUを計測します。':`画像選択済み: ${count}/4`}
+async function readInput(name){
+ const file=$(name).files[0], token=Symbol(name);
+ reads[name]=token;
+ delete masks[name];delete errors[name];
+ const g=$('p'+name).getContext('2d');
+ g.clearRect(0,0,W,H);
+ update();
+ if(!file)return;
+ const url=URL.createObjectURL(file);
+ try{
+  const img=new Image();
+  await new Promise((ok,no)=>{img.onload=ok;img.onerror=()=>no(Error('画像形式を確認してください'));img.src=url});
+  if(reads[name]!==token)return;
+  const rows=maskImage(img,+$('threshold').value),im=g.createImageData(W,H);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const v=rows[y][x]==='1'?26:246,i=(y*W+x)*4;im.data[i]=v;im.data[i+1]=v;im.data[i+2]=v;im.data[i+3]=255}
+  g.putImageData(im,0,0);
+  masks[name]=rows;
+ }catch(e){
+  if(reads[name]===token)errors[name]=e.message;
+ }finally{
+  URL.revokeObjectURL(url);
+  if(reads[name]===token)update();
+ }
+}
+function update(){
+ const count=names.filter(n=>masks[n]).length;
+ $('build').disabled=count!==4;
+ const failed=names.filter(n=>errors[n]).map(n=>n+': '+errors[n]);
+ $('status').textContent=failed.length?'画像を読めません: '+failed.join(' / '):
+  count===4?'4面を読み込みました。黒が抽出対象、白が背景です。GLB生成で投影IoUを計測します。':`画像読み込み済み: ${count}/4`;
+}
 function downsample(rows,resolution){const out=[],scale=W/resolution,gh=H/(resolution*2);for(let y=0;y<resolution*2;y++){let row='';for(let x=0;x<resolution;x++){let count=0,total=0;for(let yy=Math.floor(y*gh);yy<Math.floor((y+1)*gh);yy++)for(let xx=Math.floor(x*scale);xx<Math.floor((x+1)*scale);xx++){count+=rows[yy][xx]==='1'?1:0;total++}row+=count*2>=total?'1':'0'}out.push(row)}return out}
-for(const n of names)$(n).addEventListener('change',()=>readInput(n).catch(e=>{$('status').textContent='画像を読めません: '+e.message}));
+for(const n of names)$(n).addEventListener('change',()=>readInput(n));
 function rebuild(){const t=+$('threshold').value;$('tv').textContent=t;for(const n of names)if($(n).files[0])readInput(n)}$('threshold').addEventListener('input',rebuild);
-$('build').onclick=async()=>{const button=$('build'),resolution=32,views=Object.fromEntries(names.map(n=>[n,downsample(masks[n],resolution)]));button.disabled=true;$('status').textContent='4方向の視覚殻を計算しています…';try{const r=await fetch('/api/visual-hull',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({views,resolution})});if(!r.ok){const e=await r.json().catch(()=>({error:'mesh generation failed'}));throw Error(e.error||'mesh generation failed')}const scores=JSON.parse(r.headers.get('X-Silhouette-Scores')||'{}'),blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='four-view-visual-hull.glb';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);const lines=names.map(n=>`${n}: ${scores[n]!=null?(scores[n]*100).toFixed(2)+'%':'不明'}`);$('status').textContent='GLBを出力しました。4面シルエットIoU:\n'+lines.join('\n')+'\n'+(Object.values(scores).every(v=>v===1)?'全方向100%一致':'100%未達です。入力画像の投影・縮尺を確認してください')}catch(e){$('status').textContent='生成失敗: '+e.message}finally{button.disabled=false}};
+$('build').onclick=async()=>{
+ const button=$('build');
+ if(button.disabled||!names.every(n=>masks[n]))return;
+ const resolution=32,views=Object.fromEntries(names.map(n=>[n,downsample(masks[n],resolution)]));
+ button.disabled=true;
+ for(const id of [...names,'threshold'])$(id).disabled=true;
+ $('status').textContent='4方向の視覚殻を計算しています…';
+ try{
+  const r=await fetch('/api/visual-hull',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({views,resolution})});
+  if(!r.ok){const e=await r.json().catch(()=>({error:'mesh generation failed'}));throw Error(e.error||'mesh generation failed')}
+  const scores=JSON.parse(r.headers.get('X-Silhouette-Scores')||'{}'),blob=await r.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download='four-view-visual-hull.glb';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1500);
+  const lines=names.map(n=>`${n}: ${scores[n]!=null?(scores[n]*100).toFixed(2)+'%':'不明'}`);
+  const summary=names.some(n=>scores[n]==null)?'4面すべては採点できませんでした。':
+   names.every(n=>scores[n]===1)?'32×64の採点格子では4面とも100%。元画像の解像度では未検証です。':'100%未達です。入力画像の投影・縮尺を確認してください';
+  $('status').textContent='GLBを出力しました。4面シルエットIoU（32×64の格子）:\n'+lines.join('\n')+'\n'+summary;
+ }catch(e){
+  $('status').textContent='生成失敗: '+e.message;
+ }finally{
+  for(const id of [...names,'threshold'])$(id).disabled=false;
+  button.disabled=!names.every(n=>masks[n]);
+ }
+};
 </script></html>
