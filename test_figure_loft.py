@@ -199,6 +199,28 @@ class FigureEndpointTests(unittest.TestCase):
         self.assertIn("model/obj", headers["Content-Type"])
         self.assertTrue(body.decode().startswith("# 3DDesigner"))
 
+    def test_figure_endpoint_only_rejects_depth_lost_in_target_format(self):
+        mask = ["000000", "011110", "011110", "011110", "011110", "000000"]
+        for fmt, ratio, expected in (("obj", 1e-6, 400), ("glb", 1e-6, 200),
+                                     ("obj", 1e-46, 400), ("glb", 1e-46, 400),
+                                     ("obj", 0.8, 200), ("glb", 0.8, 200)):
+            with self.subTest(format=fmt, depth_ratio=ratio):
+                status, headers, body = self.post({"mask": mask, "depth_ratio": ratio}, f"?format={fmt}")
+                self.assertEqual(status, expected)
+                if expected == 400:
+                    self.assertIn(f"{fmt.upper()} depth rounds to zero", json.loads(body)["error"])
+                    self.assertNotIn("Content-Disposition", headers)
+                elif fmt == "obj":
+                    z = [float(row.split()[3]) for row in body.decode().splitlines() if row.startswith("v ")]
+                    self.assertGreater(max(z) - min(z), 0.0)
+                else:
+                    json_size = struct.unpack_from("<I", body, 12)[0]
+                    info = json.loads(body[20:20 + json_size])
+                    count = info["accessors"][0]["count"]
+                    z = [struct.unpack_from("<f", body, 28 + json_size + 12 * i + 8)[0]
+                         for i in range(count)]
+                    self.assertGreater(max(z) - min(z), 0.0)
+
     def test_figure_endpoint_rejects_empty_silhouette(self):
         status, _, body = self.post({"mask": ["0000", "0000"]})
         self.assertEqual(status, 400)

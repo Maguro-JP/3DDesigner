@@ -1,0 +1,21 @@
+name: Single image figure export
+on:
+  pull_request:
+    paths:
+      - figure_loft.py
+      - server.py
+      - test_figure_loft.py
+      - .github/workflows/single-image-figure-export.yml
+permissions:
+  contents: read
+jobs:
+  figure-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test figure API and decode OBJ and GLB
+        run: python -m unittest test_figure_loft -v

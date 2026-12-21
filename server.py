@@ -126,20 +126,21 @@ class Handler(SimpleHTTPRequestHandler):
                 data = {"mask": data}
             if not isinstance(data, dict):
                 raise ValueError("request body must be a JSON object or an array of mask rows")
+            fmt = parse_qs(query).get("format", ["glb"])[0].lower()
+            if fmt not in ("glb", "obj"):
+                raise ValueError("format must be glb or obj")
             result = build_figure(
                 data.get("mask"),
                 depth_ratio=data.get("depth_ratio", 0.8),
                 segments=data.get("segments", 24),
                 row_step=data.get("row_step", 1),
                 smooth=data.get("smooth", 1),
+                output_format=fmt,
             )
-            fmt = parse_qs(query).get("format", ["glb"])[0].lower()
             if fmt == "glb":
                 payload, mime, filename = result["glb"], "model/gltf-binary", "figure.glb"
-            elif fmt == "obj":
-                payload, mime, filename = result["obj"].encode(), "model/obj", "figure.obj"
             else:
-                raise ValueError("format must be glb or obj")
+                payload, mime, filename = result["obj"].encode(), "model/obj", "figure.obj"
             self.send_response(200)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(payload)))
