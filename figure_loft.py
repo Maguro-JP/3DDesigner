@@ -405,25 +405,40 @@ def mesh_glb(vertices, faces):
     )
 
 
-def build_figure(mask, depth_ratio=0.8, segments=24, row_step=1, smooth=1):
+def _depth_survives_export(vertices, output_format):
+    low = min(v[2] for v in vertices)
+    high = max(v[2] for v in vertices)
+    if output_format == "obj":
+        # Compare numeric values, so -0.000000 and 0.000000 are equal.
+        return float(f"{low:.6f}") < float(f"{high:.6f}")
+    if output_format == "glb":
+        low32, high32 = struct.unpack("<2f", struct.pack("<2f", low, high))
+        return low32 < high32
+    raise FigureError("format must be glb or obj")
+
+
+def build_figure(mask, depth_ratio=0.8, segments=24, row_step=1, smooth=1, *, output_format=None):
     """Generate a figure mesh from one silhouette mask and score it.
 
     Returns the GLB and OBJ encodings, the front-projection IoU against the
     input silhouette, mesh counts and the bounding box. Depth and the back
     side are estimated from the silhouette by the elliptical cross-section
     assumption (see the module docstring); the IoU covers the front only.
+    With output_format, emit only that encoding and reject a collapsed Z span.
     """
     vertices, faces = figure_mesh(
         mask, depth_ratio=depth_ratio, segments=segments, row_step=row_step, smooth=smooth
     )
+    if output_format is not None and not _depth_survives_export(vertices, output_format):
+        raise FigureError(f"{output_format.upper()} depth rounds to zero; increase depth_ratio")
     iou = front_projection_iou(vertices, faces, mask)
     bbox = {
         "min": [round(min(v[i] for v in vertices), 6) for i in range(3)],
         "max": [round(max(v[i] for v in vertices), 6) for i in range(3)],
     }
     return {
-        "glb": mesh_glb(vertices, faces),
-        "obj": mesh_obj(vertices, faces),
+        **({"glb": mesh_glb(vertices, faces)} if output_format in (None, "glb") else {}),
+        **({"obj": mesh_obj(vertices, faces)} if output_format in (None, "obj") else {}),
         "iou": iou,
         "vertex_count": len(vertices),
         "face_count": len(faces),
