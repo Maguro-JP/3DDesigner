@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## 1.0.1（2026-12-24）
+
+- AtelIer の中にあった「絵を立体にする」窓を、この拡張の部品（`atelier_extension/designer3d/atelier_parts/`）へ移した。AtelIer 0.1.512 から、この拡張を入れると今までと同じに開く。
+- README の「AtelIer に同梱」の説明を、今の入れ方に直した。
+
 ## 1.0.0（2026-12-06）
 
 版の仕組みを新設した最初の正式版。VERSION・pyproject.toml・package.json・この CHANGELOG の見出し・Release の版番号を 1.0.0 で一致させる。内容は継続バグ探索（Issue #7、2026-12-06 06:20 / 07:20）の指摘への修正。
