@@ -2,7 +2,7 @@
 
 2D形状データを3Dメッシュに変換する独立ツールです。単一輪郭の押し出し（OBJ/GLB書き出し）に加え、4方向シルエットからの視覚殻、1枚の画像からのフィギュア生成、人体モデル（MPFB）からのフィギュア生成、実寸パラメータからの素体生成の4経路と、共通形状形式による着装検証ができます。ブラウザー画面からFashionDesignerの形状JSONを直接読み込めます。
 
-現在の版は **1.0.1** です（`VERSION`、`pyproject.toml`、`package.json`、CHANGELOG の見出し、Release の版番号を一致させています）。
+現在の版は **1.0.2** です（`VERSION`、`pyproject.toml`、`package.json`、CHANGELOG の見出し、Release の版番号を一致させています）。
 
 ## 起動方法
 
