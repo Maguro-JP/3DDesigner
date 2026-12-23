@@ -102,6 +102,75 @@ class ExtensionRegressionTest(unittest.TestCase):
             ext.EXTENSION.open_dialog(None)
         self.assertTrue(warn.called)
 
+    def test_saving_says_so_and_adds_the_suffix(self):
+        """保存しても何も出ず、名前だけ付けると拡張子の無いファイルになっていた"""
+        from unittest import mock
+        import designer3d.extension as ext
+        with TemporaryDirectory() as d:
+            dlg = ext.MeshDialog()
+            with mock.patch.object(ext.QFileDialog, "getSaveFileName", return_value=(str(Path(d) / "箱"), "")):
+                dlg._save_glb()
+                self.assertEqual((Path(d) / "箱.glb").read_bytes()[:4], b"glTF")
+                self.assertIn("保存しました: 箱.glb", dlg.status.text())
+                (Path(d) / "箱.glb").write_text("前の物", encoding="utf-8")
+                with mock.patch.object(ext.QMessageBox, "question", return_value=ext.QMessageBox.No):
+                    dlg._save_glb()
+            self.assertEqual((Path(d) / "箱.glb").read_text(encoding="utf-8"), "前の物")
+
+
+@unittest.skipUnless(HAS_QT, "PySide6 が無い環境では拡張の試験をしない")
+class PlaceOnCanvasTest(unittest.TestCase):
+    def setUp(self):
+        _app()
+
+    @staticmethod
+    def press(widget):
+        from PySide6.QtWidgets import QPushButton
+        next(b for b in widget.findChildren(QPushButton) if b.text() == "キャンバスに置く").click()
+
+    def test_the_chosen_view_goes_to_the_canvas(self):
+        """置く口（place_svg）のある AtelIer では、選んだ向きの絵がそのまま届いて窓が閉じる。口の無い前の版では、押せない物を出さない"""
+        from designer3d.extension import MeshDialog
+
+        class Window(QMainWindow):
+            got = []
+
+            def place_svg(self, svg, name):
+                self.got.append((svg, name))
+                return True
+        win = Window()
+        dlg = MeshDialog(win)
+        first = dlg.current_svg()
+        dlg.turn.setValue(75)
+        self.press(dlg)
+        self.assertEqual(win.got, [(dlg.current_svg(), "3D")])
+        self.assertNotEqual(win.got[0][0], first)
+        self.assertEqual(dlg.result(), MeshDialog.Accepted)
+        old = QMainWindow()
+        with self.assertRaises(StopIteration):
+            self.press(MeshDialog(old))
+
+    def test_view_is_solid_on_a_clear_background(self):
+        """正面では L 字の外が透明で、真横では奥まった側面まで隙間なく見える"""
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtSvg import QSvgRenderer
+        from designer3d.extension import preset_points, view_svg
+
+        def drawn(yaw, pitch):
+            r = QSvgRenderer(view_svg(preset_points("ell", 100, 100), 40.0, yaw, pitch).encode())
+            img = QImage(r.defaultSize(), QImage.Format_ARGB32)
+            img.fill(Qt.transparent)
+            p = QPainter(img)
+            r.render(p)
+            p.end()
+            return img
+        front = drawn(0, 0)
+        self.assertEqual((front.pixelColor(900, 900).alpha(), front.pixelColor(200, 900).alpha()), (0, 255))
+        side = drawn(-90, 0)
+        self.assertAlmostEqual(side.width() / side.height(), 0.4, delta=0.02)
+        self.assertEqual({side.pixelColor(x, y).alpha() for x in (30, 200, 380) for y in (30, 500, 990)}, {255})
+
 
 class DropInLoadTest(unittest.TestCase):
     """本体（AtelIer）の load_dropins で、インストールした形のフォルダが登録できること"""

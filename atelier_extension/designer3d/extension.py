@@ -3,7 +3,7 @@
 本体はこのパッケージを読まない。拡張の置き場（ProgramData\\AtelIer\\extensions\\3DDesigner\\）に
 extension.json と一緒に置かれ、本体の窓に「3Dデザイン」のメニューと、3Dモデルを作るダイアログを足す。
 生成は 3DDesigner 本体の mesh_core（2D 輪郭を押し出した閉じた三角形メッシュ、標準ライブラリのみ）を使う。
-プレビューはメッシュを斜めから見た線画（2D 投影）で、正確なレンダリングではない。
+プレビューとキャンバスに置く絵は、同じ形を選んだ向きから平行に写した、面ごとに明るさを変えた絵（SVG）。
 このファイルは AtelIer の中で動くので、画面には AtelIer と同じ PySide6 を使う。
 """
 from __future__ import annotations
@@ -13,10 +13,10 @@ import math
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QColor, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtCore import QPointF
+from PySide6.QtGui import QAction, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
-                               QLabel, QMenu, QMessageBox, QPushButton, QSpinBox, QVBoxLayout)
+                               QLabel, QMenu, QMessageBox, QPushButton, QSlider, QSpinBox, QVBoxLayout)
 
 MENU = "3Dデザイン"
 
@@ -56,8 +56,68 @@ def preset_points(kind: str, width: float, height: float) -> list[tuple[float, f
     return [(x * width / 100.0, y * height / 100.0) for x, y in pts]
 
 
+COLOR = (107, 148, 243)   # 光の正面から当たる面の色
+LIGHT = (-0.35, 0.55, 0.76)
+SIZE = 1024               # 絵の長い辺（置くときに線の絵のまま伸び縮みする）
+
+
+def view_svg(points, depth: float, yaw: float, pitch: float) -> str:
+    """押し出した形を、横の向き（度。正で右を向く）と縦の向き（度。正で上から見る）で写した、背景の無い SVG。
+    奥の側面から順に塗り、手前のふたを最後に塗る"""
+    a, b = math.radians(yaw), math.radians(pitch)
+
+    def turn(x, y, z):   # 見る人から見て x は右、y は上、z は手前
+        x, z = x * math.cos(a) + z * math.sin(a), z * math.cos(a) - x * math.sin(a)
+        return x, y * math.cos(b) - z * math.sin(b), y * math.sin(b) + z * math.cos(b)
+
+    outline = [(x, -y) for x, y in points]   # 絵の y は下向き、3D の y は上向き
+    if sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(outline, outline[1:] + outline[:1])) < 0:
+        outline.reverse()
+    toward = (-math.cos(b) * math.sin(a), math.sin(b))   # 見る人の方向を、輪郭の面の上に落とした物
+    across = (toward[1], -toward[0])
+    sides = []
+    for p, q in zip(outline, outline[1:] + outline[:1]):
+        length = math.hypot(q[0] - p[0], q[1] - p[1])
+        normal = ((q[1] - p[1]) / length, (p[0] - q[0]) / length)
+        if normal[0] * toward[0] + normal[1] * toward[1] > 1e-9:
+            sides.append((p, q, normal, sorted(c[0] * across[0] + c[1] * across[1] for c in (p, q))))
+
+    def hides(s, t) -> bool:
+        """側面 s が t の手前にあるか。輪郭は交わらないので、どちらかの延長線のどちら側にいるかで決まる"""
+        if min(s[3][1], t[3][1]) - max(s[3][0], t[3][0]) <= 1e-9:
+            return False
+        out = [(c[0] - t[0][0]) * t[2][0] + (c[1] - t[0][1]) * t[2][1] for c in s[:2]]
+        if min(out) >= -1e-9:
+            return True
+        if max(out) <= 1e-9:
+            return False
+        return max((c[0] - s[0][0]) * s[2][0] + (c[1] - s[0][1]) * s[2][1] for c in t[:2]) <= 1e-9
+
+    faces = []
+    while sides:
+        k = next((k for k, t in enumerate(sides) if not any(hides(t, s) for s in sides if s is not t)), 0)
+        p, q, normal, _ = sides.pop(k)
+        faces.append(([(*p, 0.0), (*q, 0.0), (*q, depth), (*p, depth)], (*normal, 0.0)))
+    facing = math.cos(a) * math.cos(b)
+    if abs(facing) > 1e-9:
+        faces.append(([(x, y, depth if facing > 0 else 0.0) for x, y in outline], (0.0, 0.0, 1.0 if facing > 0 else -1.0)))
+    seen = [([turn(*c) for c in ring], turn(*normal)) for ring, normal in faces]
+    xs, ys = [c[0] for ring, _ in seen for c in ring], [c[1] for ring, _ in seen for c in ring]
+    left, top, wide, high = min(xs), max(ys), max(xs) - min(xs), max(ys) - min(ys)
+    scale = (SIZE - 2) / max(wide, high)
+    w, h = max(1, round(wide * scale + 2)), max(1, round(high * scale + 2))
+    shapes = []
+    for ring, normal in seen:
+        lit = 0.55 + 0.45 * max(0.0, sum(n * v for n, v in zip(normal, LIGHT)))
+        color = "#" + "".join(f"{round(c * lit):02x}" for c in COLOR)
+        at = " ".join(f"{(x - left) * scale + 1:.2f},{(top - y) * scale + 1:.2f}" for x, y, _ in ring)
+        # 面と同じ色の細い線で、隣の面との間に下が透ける筋を出さない
+        shapes.append(f'<polygon points="{at}" fill="{color}" stroke="{color}" stroke-width="1.5" stroke-linejoin="round"/>')
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">{"".join(shapes)}</svg>'
+
+
 class MeshDialog(QDialog):
-    """輪郭の形と厚みを選び、押し出したメッシュの投影を見て、OBJ / GLB で保存するダイアログ"""
+    """輪郭の形と厚みと向きを選び、押し出した形を見て、キャンバスに置くか、OBJ / GLB で保存するダイアログ"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -75,6 +135,10 @@ class MeshDialog(QDialog):
         form.addRow("幅", self.width)
         form.addRow("高さ", self.height)
         form.addRow("厚み", self.depth)
+        self.turn = self._slider(-180, 180, -30)
+        self.tilt = self._slider(-90, 90, 20)
+        form.addRow("横の向き", self.turn)
+        form.addRow("縦の向き", self.tilt)
         self.preview = QLabel()
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setMinimumSize(320, 320)
@@ -86,6 +150,11 @@ class MeshDialog(QDialog):
         save_glb.clicked.connect(self._save_glb)
         close.clicked.connect(self.accept)
         row = QHBoxLayout()
+        if hasattr(parent, "place_svg"):   # AtelIer 0.1.513 から
+            place = QPushButton("キャンバスに置く")
+            place.setToolTip("上に見えている向きのまま、背景の透明な絵にして、新しいレイヤーに置きます")
+            place.clicked.connect(self._place_on_canvas)
+            row.addWidget(place)
         row.addWidget(save_obj)
         row.addWidget(save_glb)
         row.addStretch(1)
@@ -96,7 +165,7 @@ class MeshDialog(QDialog):
         lay.addWidget(self.status)
         lay.addLayout(row)
         self.shape.currentIndexChanged.connect(self._refresh)
-        for w in (self.width, self.height, self.depth):
+        for w in (self.width, self.height, self.depth, self.turn, self.tilt):
             w.valueChanged.connect(self._refresh)
         self._refresh()
 
@@ -104,6 +173,14 @@ class MeshDialog(QDialog):
     def _spin(lo, hi, val):
         s = QSpinBox()
         s.setRange(lo, hi)
+        s.setValue(val)
+        return s
+
+    @staticmethod
+    def _slider(lo, hi, val):
+        s = QSlider(Qt.Horizontal)
+        s.setRange(lo, hi)
+        s.setPageStep(15)
         s.setValue(val)
         return s
 
@@ -122,6 +199,11 @@ class MeshDialog(QDialog):
     def current_glb(self) -> bytes:
         return self.core.export_glb(self.points(), float(self.depth.value()))
 
+    def current_svg(self) -> str:
+        """今の形を今の向きから写した絵。輪郭が不正なら core のエラーをそのまま上げる"""
+        self.current_mesh()
+        return view_svg(self.points(), float(self.depth.value()), self.turn.value(), self.tilt.value())
+
     def _refresh(self):
         try:
             vertices, faces = self.current_mesh()
@@ -130,56 +212,52 @@ class MeshDialog(QDialog):
             self.preview.setPixmap(QPixmap())
             return
         self.status.setText(f"頂点 {len(vertices)}、面 {len(faces)}")
-        self.preview.setPixmap(self._project(vertices, faces))
-
-    @staticmethod
-    def _project(vertices, faces, size=320) -> QPixmap:
-        """メッシュを斜め方向へ単純投影した線画。奥行きは右上へずらして表す"""
-        proj = [(x + 0.45 * z, y + 0.25 * z) for x, y, z in vertices]   # y は上向きのまま
-        xs = [p[0] for p in proj]
-        ys = [p[1] for p in proj]
-        span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
-        scale = (size - 40) / span
-        cx = size / 2 - (min(xs) + max(xs)) / 2 * scale
-        cy = size / 2 + (min(ys) + max(ys)) / 2 * scale
-        pix = QPixmap(size, size)
+        drawing = QSvgRenderer(self.current_svg().encode("utf-8"))
+        size = drawing.defaultSize().scaled(300, 300, Qt.KeepAspectRatio)
+        pix = QPixmap(size)
         pix.fill(Qt.transparent)
         p = QPainter(pix)
-        p.setPen(QPen(QColor(60, 60, 60), 1))
-        p.setBrush(QColor(37, 99, 235, 60))
-        for a, b, c in faces:
-            pts = [QPointF(cx + proj[i][0] * scale, cy - proj[i][1] * scale) for i in (a, b, c)]
-            p.drawPolygon(QPolygonF(pts))
+        drawing.render(p)
         p.end()
-        return pix
+        self.preview.setPixmap(pix)
+
+    def _place_on_canvas(self):
+        """今の向きの絵を、AtelIer のキャンバスの新しいレイヤーに置いて閉じる"""
+        try:
+            svg = self.current_svg()
+        except Exception as e:   # noqa: BLE001
+            QMessageBox.warning(self, "3Dモデルを作れません", str(e))
+            return
+        if self.parent().place_svg(svg, "3D"):
+            self.accept()
 
     def _save_obj(self):
-        try:
-            obj = self.current_obj()
-        except Exception as e:   # noqa: BLE001
-            QMessageBox.warning(self, "3Dモデルを作れません", str(e))
-            return
-        path, _ = QFileDialog.getSaveFileName(self, "OBJで保存", "model.obj", "OBJ (*.obj)")
-        if path:
-            try:
-                Path(path).write_text(obj, encoding="utf-8")
-            except OSError as e:   # ディスク満杯・権限なし等はダイアログを落とさず理由を出す
-                self.status.setText(f"保存できませんでした: {e}")
-                QMessageBox.warning(self, "保存できません", str(e))
+        self._save("OBJで保存", "model.obj", "OBJ (*.obj)", lambda: self.current_obj().encode("utf-8"))
 
     def _save_glb(self):
+        self._save("GLBで保存", "model.glb", "GLB (*.glb)", self.current_glb)
+
+    def _save(self, title, name, kind, make):
         try:
-            glb = self.current_glb()
+            data = make()
         except Exception as e:   # noqa: BLE001
             QMessageBox.warning(self, "3Dモデルを作れません", str(e))
             return
-        path, _ = QFileDialog.getSaveFileName(self, "GLBで保存", "model.glb", "GLB (*.glb)")
-        if path:
-            try:
-                Path(path).write_bytes(glb)
-            except OSError as e:
-                self.status.setText(f"保存できませんでした: {e}")
-                QMessageBox.warning(self, "保存できません", str(e))
+        path, _ = QFileDialog.getSaveFileName(self, title, name, kind)
+        if not path:
+            return
+        path = Path(path)
+        if not path.suffix:   # 拡張子を消して名前を付けると、どの道具でも開けないファイルになった
+            path = path.with_suffix(Path(name).suffix)
+            if path.exists() and QMessageBox.question(self, title, f"{path.name} はもうあります。置き換えますか？") != QMessageBox.Yes:
+                return
+        try:
+            path.write_bytes(data)
+        except OSError as e:   # ディスク満杯・権限なし等はダイアログを落とさず理由を出す
+            self.status.setText(f"保存できませんでした: {e}")
+            QMessageBox.warning(self, "保存できません", str(e))
+            return
+        self.status.setText(f"保存しました: {path.name}")
 
 
 class Designer3DExtension:
@@ -195,9 +273,14 @@ class Designer3DExtension:
     def attach(self, window) -> None:
         menu = QMenu(MENU, window)
         act = QAction("3Dモデルを作る…", window)
-        act.setToolTip("輪郭の形と厚みから押し出しメッシュを作り、OBJ / GLB で保存します")
+        act.setToolTip("輪郭の形と厚みから 3D を作り、選んだ向きの絵をキャンバスに置くか、OBJ / GLB で保存します")
         act.triggered.connect(lambda _=False: self.open_dialog(window))
         menu.addAction(act)
+        if hasattr(window, "chara3d_from_canvas"):   # 履歴の右クリックからしか開けず、メニューからは届かなかった
+            solid = QAction("絵を立体にする…", window)
+            solid.setToolTip("今のキャンバスの絵から、骨付きの 3D キャラ（VRM・glTF）や板の模型を作ります")
+            solid.triggered.connect(lambda _=False: window.chara3d_from_canvas())
+            menu.addAction(solid)
         window.menuBar().addMenu(menu)
         window.designer3d_menu = menu   # 窓に参照を持たせる（メニューが消えないように）
 
