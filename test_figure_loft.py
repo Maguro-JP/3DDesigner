@@ -161,6 +161,53 @@ class FigureMeshTests(unittest.TestCase):
         self.assertTrue(result["obj"].startswith("# 3DDesigner"))
 
 
+class ConnectedSolidTests(unittest.TestCase):
+    """The mesh has the parts the silhouette has, each a closed solid."""
+
+    WIDE, BLANK = "00111100", "00000000"
+
+    def parts(self, mask, **options):
+        vertices, faces = figure_mesh(mask, smooth=0, **options)
+        edges, parent = set(), list(range(len(vertices)))
+
+        def root(i):
+            while parent[i] != i:
+                i = parent[i]
+            return i
+
+        for face in faces:
+            for a, b in zip(face, face[1:] + face[:1]):
+                self.assertNotIn((a, b), edges)
+                edges.add((a, b))
+                parent[root(a)] = root(b)
+        self.assertTrue(all((b, a) in edges for a, b in edges))
+        solids = {}
+        for face in faces:
+            solids.setdefault(root(face[0]), []).append(face)
+        self.assertTrue(all(signed_volume(vertices, part) > 1e-4 for part in solids.values()))
+        return len(solids), build_figure(mask, smooth=0, **options)["iou"]
+
+    def test_one_row_part_has_the_height_of_its_row(self):
+        self.assertEqual(self.parts([self.BLANK, self.WIDE, self.BLANK]), (1, 1.0))
+        self.assertEqual(self.parts([self.WIDE, self.WIDE, self.BLANK, "00001100", self.BLANK]), (2, 1.0))
+
+    def test_split_and_merge_stay_one_solid(self):
+        legs = [self.WIDE] * 4 + ["00100100"] * 4
+        ring = [self.WIDE, "00100100", self.WIDE, "00100100", self.WIDE]
+        comb = ["11111111", "10101011", "10101000"]
+        for mask in (legs, legs[::-1], ring, comb):
+            self.assertEqual(self.parts(mask), (1, 1.0), mask)
+        for step in (2, 5):
+            self.assertEqual(self.parts(legs, row_step=step), (1, 1.0))
+
+    def test_row_step_keeps_short_and_separate_parts(self):
+        side = ["00110000", "00110011", "00110011", "00110000"]
+        stacked = [self.WIDE] * 2 + [self.BLANK] + [self.WIDE] * 3
+        for mask in (side, stacked):
+            for step in (1, 2, 3, 16):
+                self.assertEqual(self.parts(mask, row_step=step), (2, 1.0), (mask, step))
+
+
 class FigureEndpointTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

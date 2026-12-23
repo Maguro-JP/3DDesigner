@@ -165,27 +165,67 @@ def _smooth_profiles(profiles, passes):
                         weight += 0.25
                 centre, half = total / weight, total_half / weight
                 out_spans.append((centre - half, centre + half))
-            smoothed.append(out_spans)
+            # Averaging towards one wide neighbour (a torso above two legs) can
+            # push two spans of this row across their gap: keep those as drawn.
+            crossed = {
+                k + step
+                for k in range(len(out_spans) - 1)
+                for step in (0, 1)
+                if out_spans[k][1] >= out_spans[k + 1][0]
+            }
+            smoothed.append(
+                [spans[k] if k in crossed else span for k, span in enumerate(out_spans)]
+            )
         profiles = smoothed
     return profiles
 
 
-def _match_spans(upper, lower):
-    """Greedy maximum-overlap matching between two rows' span lists."""
-    candidates = []
-    for ui, (u_left, u_right) in enumerate(upper):
-        for li, (l_left, l_right) in enumerate(lower):
-            overlap = min(u_right, l_right) - max(u_left, l_left)
-            if overlap > 0:
-                candidates.append((overlap, ui, li))
-    candidates.sort(reverse=True)
-    used_u, used_l, pairs = set(), set(), []
-    for _, ui, li in candidates:
-        if ui not in used_u and li not in used_l:
-            used_u.add(ui)
-            used_l.add(li)
-            pairs.append((ui, li))
-    return pairs, used_u, used_l
+def _links(upper, lower):
+    """Index pairs of touching spans in two neighbouring rows, left to right.
+
+    Every touching pair is linked, not only the best one: a torso above two
+    legs must stay joined to both of them.
+    """
+    return [
+        (ui, li)
+        for ui, (u_left, u_right) in enumerate(upper)
+        for li, (l_left, l_right) in enumerate(lower)
+        if min(u_right, l_right) > max(u_left, l_left)
+    ]
+
+
+def _sampled_rows(profiles, row_step):
+    """Rows to loft: every row_step-th one, plus both rows around each change.
+
+    A change is any neighbouring pair whose spans are not joined one to one
+    (a part starts, ends, splits or merges). Skipping such a row used to
+    flatten or drop short parts and to bridge parts separated by a blank row.
+    """
+    filled = [r for r, spans in enumerate(profiles) if spans]
+    rows = set(range(filled[0], filled[-1] + 1, row_step)) | {filled[0], filled[-1]}
+    for r in range(filled[0], filled[-1]):
+        upper, lower = profiles[r], profiles[r + 1]
+        if len(upper) != len(lower) or _links(upper, lower) != [(k, k) for k in range(len(upper))]:
+            rows |= {r, r + 1}
+    return sorted(rows)
+
+
+def _stitch(upper, lower):
+    """Triangles between two loops of (angle, vertex index), sorted by angle."""
+    faces = []
+    i = j = 0
+    while i < len(upper) or j < len(lower):
+        a, a_next = upper[i % len(upper)], upper[(i + 1) % len(upper)]
+        b, b_next = lower[j % len(lower)], lower[(j + 1) % len(lower)]
+        a_angle = a_next[0] + (2 * math.pi if i + 1 >= len(upper) else 0)
+        b_angle = b_next[0] + (2 * math.pi if j + 1 >= len(lower) else 0)
+        if j >= len(lower) or (i < len(upper) and a_angle <= b_angle):
+            faces.append((a[1], a_next[1], b[1]))
+            i += 1
+        else:
+            faces.append((a[1], b_next[1], b[1]))
+            j += 1
+    return faces
 
 
 def _signed_volume(vertices, faces):
@@ -207,11 +247,12 @@ def figure_mesh(mask, depth_ratio=0.8, segments=24, row_step=1, smooth=1):
 
     Returns (vertices, faces) in the mesh_core representation. Each sampled
     row's spans become elliptical rings (depth = width * depth_ratio, an
-    estimate — see the module docstring). Rings of overlapping spans in
-    neighbouring sampled rows are stitched; a span that appears or vanishes
-    (one leg of a split, an arm) starts or ends with a flat fan cap, so
-    multi-span rows are lofted as merging/splitting tubes rather than one
-    merged blob. The topmost and bottommost rings are capped flat.
+    estimate — see the module docstring). Rings of touching spans in
+    neighbouring rows are stitched. Where one span touches several (a torso
+    above two legs), its ring is cut front to back at the gaps and each piece
+    is stitched to its own span, so a connected silhouette gives a connected
+    mesh. A span with nothing above or below ends in a flat fan cap; one with
+    neither gets the height of its row, so it is a solid and not a flat disc.
     """
     if (
         not isinstance(depth_ratio, (int, float))
@@ -228,72 +269,131 @@ def figure_mesh(mask, depth_ratio=0.8, segments=24, row_step=1, smooth=1):
         raise FigureError("smooth must be an integer from 0 to 3")
     grid = parse_mask(mask)
     height, width = len(grid), len(grid[0])
-    profiles = [_row_spans(row) for row in grid]
-    if smooth:
-        profiles = _smooth_profiles(profiles, smooth)
-    filled_rows = [r for r, spans in enumerate(profiles) if spans]
-    sampled = list(range(filled_rows[0], filled_rows[-1] + 1, row_step))
-    if sampled[-1] != filled_rows[-1]:
-        sampled.append(filled_rows[-1])
+    drawn = [_row_spans(row) for row in grid]
+    profiles = _smooth_profiles(drawn, smooth) if smooth else drawn
+    sampled = _sampled_rows(drawn, row_step)
 
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
 
-    def add_ring(row, left, right):
-        centre, half = (left + right) / 2.0, (right - left) / 2.0
-        cx = centre / width - 0.5
-        rx = half / width
-        rz = rx * depth_ratio
-        y = (height - row - 0.5) / width
-        base = len(vertices)
-        for j in range(segments):
-            angle = 2.0 * math.pi * j / segments
-            vertices.append((cx + rx * math.cos(angle), y, rz * math.sin(angle)))
-        return base
+    def add_point(span, y, angle):
+        half = (span[1] - span[0]) / 2.0 / width
+        vertices.append((
+            (span[0] + span[1]) / 2.0 / width - 0.5 + half * math.cos(angle),
+            y,
+            half * depth_ratio * math.sin(angle),
+        ))
+        return len(vertices) - 1
 
-    def add_cap(ring_base, cx, y, top):
-        centre_index = len(vertices)
-        vertices.append((cx, y, 0.0))
-        for j in range(segments):
-            k = (j + 1) % segments
-            if top:
-                faces.append((centre_index, ring_base + k, ring_base + j))
-            else:
-                faces.append((centre_index, ring_base + j, ring_base + k))
-
-    # rings[row] = list of (ring_base, left, right) for sampled rows.
-    rings = {}
-    for row in sampled:
-        rings[row] = [
-            (add_ring(row, left, right), left, right) for left, right in profiles[row]
+    def add_ring(span, y):
+        """One elliptical ring as (angle, vertex index) pairs, sorted by angle."""
+        return [
+            (angle, add_point(span, y, angle))
+            for angle in (2.0 * math.pi * j / segments for j in range(segments))
         ]
+
+    def add_cap(ring, span, y, top):
+        centre_index = len(vertices)
+        vertices.append(((span[0] + span[1]) / 2.0 / width - 0.5, y, 0.0))
+        for j, (_, here) in enumerate(ring):
+            there = ring[(j + 1) % len(ring)][1]
+            faces.append((centre_index, there, here) if top else (centre_index, here, there))
+
+    def cut_angles(span, partners):
+        """Angles (0..pi) where the ring is cut, one per gap between partners."""
+        left, right = span
+        cuts = [(a[1] + b[0]) / 2.0 for a, b in zip(partners, partners[1:])]
+        if any(a >= b for a, b in zip([left, *cuts], [*cuts, right])):
+            count = len(partners)
+            cuts = [left + (right - left) * k / count for k in range(1, count)]
+        return [math.acos((2.0 * cut - left - right) / (right - left)) for cut in cuts]
+
+    def add_seams(ring, span, y, partners, step):
+        """Cut a ring at the gaps between its partners.
+
+        The cut goes front to back at half a row towards the partners, the edge
+        of the drawn cells: cutting in the ring's own plane left a one-row bar
+        above an opening with no height at all.
+        """
+        seams = []
+        for angle in cut_angles(span, partners):
+            for side in (angle, 2.0 * math.pi - angle):
+                if all(abs(side - other) > 1e-9 for other, _ in ring):
+                    ring.append((side, add_point(span, y, side)))
+            seams.append((angle, *(
+                add_point(span, y + step, side) for side in (angle, 2.0 * math.pi - angle)
+            )))
+        return seams
+
+    def piece(ring, seams, k):
+        """The part of a ring facing its k-th partner, as a loop of its own."""
+        if not seams:
+            return ring
+        high = seams[k - 1][0] if k else math.pi             # left end
+        low = seams[k][0] if k < len(seams) else 0.0         # right end
+        middle = (math.cos(high) + math.cos(low)) / 2.0
+
+        def around(angle):
+            return math.atan2(math.sin(angle), math.cos(angle) - middle) % (2.0 * math.pi)
+
+        front = [(around(a), i) for a, i in ring if low - 1e-9 <= a <= min(high, math.pi) + 1e-9]
+        back = [(around(a), i) for a, i in ring
+                if a > math.pi + 1e-9 and low - 1e-9 <= 2.0 * math.pi - a <= high + 1e-9]
+        if k:   # down the front of the left cut and up its back
+            _, seam_front, seam_back = seams[k - 1]
+            front.append((front[-1][0], seam_front))
+            back.insert(0, (back[0][0], seam_back))
+        if k < len(seams):
+            _, seam_front, seam_back = seams[k]
+            front.insert(0, (front[0][0], seam_front))
+            back.append((back[-1][0], seam_back))
+        return front + back
+
+    heights = {row: (height - row - 0.5) / width for row in sampled}
+    # Links between consecutive sampled rows. Rows left out between them have
+    # the same spans joined one to one, so the k-th span continues as the k-th.
+    links = {}
+    for row, below in zip(sampled, sampled[1:]):
+        links[row] = (
+            _links(drawn[row], drawn[below]) if below == row + 1
+            else [(k, k) for k in range(len(drawn[row]))]
+        )
+    # A ring is cut by the row above and the row below; both must see the same
+    # points, so the cut points are added to the ring before any stitching.
+    rings, up_seams, down_seams = {}, {}, {}
+    half_row = 0.5 / width
     for position, row in enumerate(sampled):
-        y = (height - row - 0.5) / width
-        upper = rings[row]
-        lower = rings[sampled[position + 1]] if position + 1 < len(sampled) else []
-        pairs, used_u, used_l = _match_spans(
-            [(left, right) for _, left, right in upper],
-            [(left, right) for _, left, right in lower],
-        ) if lower else ([], set(), set())
-        for ui, li in pairs:
-            a_base = upper[ui][0]
-            b_base = lower[li][0]
-            for j in range(segments):
-                k = (j + 1) % segments
-                faces.append((a_base + j, a_base + k, b_base + k))
-                faces.append((a_base + j, b_base + k, b_base + j))
-        for ui, (ring_base, left, right) in enumerate(upper):
-            if position == 0:
-                add_cap(ring_base, (left + right) / 2.0 / width - 0.5, y, top=True)
-            if ui not in used_u:
-                # No continuation below: close the tube at this ring. The
-                # very last sampled row is the figure's bottom; a span that
-                # vanishes mid-figure ends the same way.
-                add_cap(ring_base, (left + right) / 2.0 / width - 0.5, y, top=False)
-        for li, (ring_base, left, right) in enumerate(lower):
-            if li not in used_l and position + 1 < len(sampled):
-                lower_y = (height - sampled[position + 1] - 0.5) / width
-                add_cap(ring_base, (left + right) / 2.0 / width - 0.5, lower_y, top=True)
+        above = links[sampled[position - 1]] if position else []
+        below = links.get(row, [])
+        for k, span in enumerate(profiles[row]):
+            uppers = [u for u, own in above if own == k]
+            lowers = [own for u, own in below if u == k]
+            ring = add_ring(span, heights[row])
+            up_seams[row, k] = add_seams(
+                ring, span, heights[row], [profiles[sampled[position - 1]][u] for u in uppers], half_row)
+            down_seams[row, k] = add_seams(
+                ring, span, heights[row], [profiles[sampled[position + 1]][n] for n in lowers], -half_row)
+            ring.sort()
+            rings[row, k] = ring
+            if not uppers and not lowers:
+                for _, index in ring:
+                    x, y, z = vertices[index]
+                    vertices[index] = (x, y + half_row, z)
+                floor = add_ring(span, heights[row] - half_row)
+                add_cap(ring, span, heights[row] + half_row, top=True)
+                faces.extend(_stitch(ring, floor))
+                add_cap(floor, span, heights[row] - half_row, top=False)
+            elif not uppers:
+                add_cap(ring, span, heights[row], top=True)
+            elif not lowers:
+                add_cap(ring, span, heights[row], top=False)
+    for row, below in zip(sampled, sampled[1:]):
+        for u, n in links[row]:
+            upper = piece(rings[row, u], down_seams[row, u],
+                          [own for k, own in links[row] if k == u].index(n))
+            lower = piece(rings[below, n], up_seams[below, n],
+                          [k for k, own in links[row] if own == n].index(u))
+            faces.extend(_stitch(upper, lower))
     if _signed_volume(vertices, faces) < 0:
         faces = [(a, c, b) for a, b, c in faces]
     return vertices, faces
