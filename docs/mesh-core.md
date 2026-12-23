@@ -17,7 +17,7 @@
 - `triangulate(points)` は凹形状対応のear clippingで面を三角形に分割します。
 - `extruded_mesh(points, depth)` は上下のcapと側面を含む三角形meshを返します。
 - `export_obj(points, depth)` は頂点と三角形面を持つOBJ文字列を返します。
-- `export_glb(points, depth)` は外部バッファ不要の単一mesh GLBを返します。
+- `export_glb(points, depth)` は外部バッファ不要の単一mesh GLBを返します。GLBの頂点は float32 なので、原点から遠い細い輪郭は原点の近くに置いて保存し、元の位置を node の `translation` に書きます。それでも形が保てない輪郭は `GeometryError` にします。
 
 既存StudioのOBJ処理を置き換える場合は、JavaScript側で形状JSONを保存し、ローカルPythonサーバーへ送るAPIを追加する必要があります。このコミットではコアの導入に範囲を絞っています。
 

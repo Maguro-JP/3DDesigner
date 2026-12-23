@@ -181,9 +181,44 @@ def export_obj(values: Iterable[Sequence[float]], depth: float) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _float32_safe(
+    vertices: list[tuple[float, float, float]], outline_size: int
+) -> tuple[list[tuple[float, float, float]], tuple[float, float, float] | None]:
+    """Round to the float32 values a GLB stores, without losing the shape.
+
+    Far from the origin float32 steps are coarser than a narrow outline, which
+    then became zero width in a file reported as good. Such an outline is
+    stored near the origin, and the second value is the node translation that
+    puts it back. Raises GeometryError when even that cannot hold it.
+    """
+    front, depth = vertices[:outline_size], vertices[-1][2] - vertices[0][2]
+    shortest = min(
+        [math.dist(a, b) for a, b in zip(front, front[1:] + front[:1])] + [depth])
+
+    def rounded(origin):
+        moved = [tuple(c - o for c, o in zip(v, origin)) for v in vertices]
+        try:
+            stored = [struct.unpack("<3f", struct.pack("<3f", *v)) for v in moved]
+        except OverflowError as exc:
+            raise GeometryError("Outline is too large for a GLB file") from exc
+        error = max(abs(a - b) for v, w in zip(moved, stored) for a, b in zip(v, w))
+        return stored, error
+
+    stored, error = rounded((0.0, 0.0, 0.0))
+    if error <= shortest * 0.01:
+        return stored, None
+    origin = (min(v[0] for v in vertices), min(v[1] for v in vertices), 0.0)
+    stored, error = rounded(origin)
+    if error * 2 >= shortest or len(set(stored)) < len(vertices):
+        raise GeometryError(
+            "Outline has details too small for its size to survive GLB export")
+    return stored, origin
+
+
 def export_glb(values: Iterable[Sequence[float]], depth: float) -> bytes:
     """Write a standards-shaped glTF 2.0 binary (GLB) with one indexed mesh."""
     vertices, faces = extruded_mesh(values, depth)
+    vertices, translation = _float32_safe(vertices, len(vertices) // 2)
     positions = [component for vertex in vertices for component in vertex]
     indices = [index for face in faces for index in face]
 
@@ -206,7 +241,7 @@ def export_glb(values: Iterable[Sequence[float]], depth: float) -> bytes:
         "asset": {"version": "2.0", "generator": "3DDesigner mesh core"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
-        "nodes": [{"mesh": 0}],
+        "nodes": [{"mesh": 0, **({"translation": list(translation)} if translation else {})}],
         "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "mode": 4}]}],
         "buffers": [{"byteLength": len(binary)}],
         "bufferViews": [
